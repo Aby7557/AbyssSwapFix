@@ -20,7 +20,7 @@ if commit!=os.environ['GITHUB_SHA']: raise RuntimeError('UI source SHA mismatch'
 sdk=run('xcrun','--sdk','iphonesimulator','--show-sdk-path')
 arch='arm64' if platform.machine()=='arm64' else 'x86_64'
 app=BUILD/'AbyssSwapFixUI.app'; app.mkdir(exist_ok=True)
-run('xcrun','--sdk','iphonesimulator','clang','-target',arch+'-apple-ios16.0-simulator','-isysroot',sdk,'-fobjc-arc','-g','-O0','-DABYSS_SWAPFIX_UI_TEST=1','-I'+str(ROOT/'Shared'),'-framework','UIKit','-framework','Foundation','-framework','CoreFoundation',str(ROOT/'Prefs/AbyssSwapFixPrefs.m'),str(ROOT/'scripts/ui/AbyssSwapFixHarness.m'),'-o',str(app/'AbyssSwapFixUI'))
+run('xcrun','--sdk','iphonesimulator','clang','-target',arch+'-apple-ios16.0-simulator','-isysroot',sdk,'-fobjc-arc','-g','-O0','-DABYSS_SWAPFIX_UI_TEST=1','-I'+str(ROOT/'Shared'),'-framework','UIKit','-framework','Foundation','-framework','CoreFoundation','-framework','CoreGraphics',str(ROOT/'Prefs/AbyssSwapFixPrefs.m'),str(ROOT/'scripts/ui/AbyssSwapFixHarness.m'),'-o',str(app/'AbyssSwapFixUI'))
 listing=json.loads(run('xcrun','simctl','list','--json'))
 sdk_version=tuple(int(x) for x in run('xcrun','--sdk','iphonesimulator','--show-sdk-version').split('.'))
 runtimes=[r for r in listing['runtimes'] if r.get('isAvailable') and 'iOS' in r['name'] and tuple(int(x) for x in r['version'].split('.'))[:2]==sdk_version[:2]]

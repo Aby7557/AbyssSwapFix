@@ -1,0 +1,11 @@
+/.theos/
+/Prefs/.theos/
+/packages/
+/artifacts/
+/ui-build/
+/theos-roothide/
+/sdk-source/
+/release-packages/
+/release-assets/
+__pycache__/
+.DS_Store

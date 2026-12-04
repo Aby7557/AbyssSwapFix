@@ -1,0 +1,413 @@
+#import "AbyssSwapFixPrefs.h"
+#import "../Shared/AbyssSwapFixProtocol.h"
+#import <dispatch/dispatch.h>
+
+// 只记录当前设置进程内的显式操作；绝不从磁盘 status 推导授权或自动发请求。
+static NSString *AbyssSwapFixSubmittedRequestID;
+static BOOL AbyssSwapFixSubmissionAttempted = NO;
+
+@interface AbyssSwapFixTableController ()
+@property (nonatomic, strong) NSTimer *AbyssSwapFixTimer;
+@property (nonatomic, strong) dispatch_queue_t AbyssSwapFixIOQueue;
+@property (nonatomic, strong) NSDictionary *AbyssSwapFixReport;
+@property (nonatomic, copy) NSString *AbyssSwapFixActiveRequestID;
+@property (nonatomic, copy) NSString *AbyssSwapFixDisplayState;
+@property (nonatomic, copy) NSString *AbyssSwapFixDisplayMessage;
+@property (nonatomic, strong) NSDate *AbyssSwapFixPendingSince;
+@property (nonatomic) BOOL AbyssSwapFixVisible;
+@property (nonatomic) BOOL AbyssSwapFixReading;
+@property (nonatomic) BOOL AbyssSwapFixConfirming;
+@property (nonatomic) BOOL AbyssSwapFixTestInput;
+@property (nonatomic) NSUInteger AbyssSwapFixGeneration;
+@end
+
+@implementation AbyssSwapFixTableController
+
+- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (instancetype)initForContentSize:(CGSize)size {
+    self = [self init];
+    if (self) self.preferredContentSize = size;
+    return self;
+}
+- (instancetype)initForContentSize:(CGSize)size parentController:(id)parent {
+    self = [self initForContentSize:size];
+    if (self) self.parentController = parent;
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"SwapFix 适配版";
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 88;
+    self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.AbyssSwapFixIOQueue = dispatch_queue_create("com.abyss.swapfix.prefs.io", DISPATCH_QUEUE_SERIAL);
+    self.AbyssSwapFixActiveRequestID = AbyssSwapFixSubmittedRequestID;
+    self.AbyssSwapFixDisplayState = self.AbyssSwapFixActiveRequestID ? @"pending" : @"idle";
+    self.AbyssSwapFixDisplayMessage = @"尚未读取服务报告。仅打开页面不会申请内核原语。";
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(AbyssSwapFixEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [center addObserver:self selector:@selector(AbyssSwapFixBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [center addObserver:self selector:@selector(AbyssSwapFixContentSizeChanged:) name:UIContentSizeCategoryDidChangeNotification object:nil];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    self.AbyssSwapFixVisible = YES;
+    [self AbyssSwapFixStartPolling];
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    self.AbyssSwapFixVisible = NO;
+    [self AbyssSwapFixStopPolling];
+    [super viewWillDisappear:animated];
+}
+- (void)dealloc {
+    [_AbyssSwapFixTimer invalidate];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+- (void)AbyssSwapFixEnterBackground:(NSNotification *)notification {
+    (void)notification;
+    [self AbyssSwapFixStopPolling];
+}
+- (void)AbyssSwapFixBecomeActive:(NSNotification *)notification {
+    (void)notification;
+    if (self.AbyssSwapFixVisible) [self AbyssSwapFixStartPolling];
+}
+- (void)AbyssSwapFixContentSizeChanged:(NSNotification *)notification {
+    (void)notification;
+    [self.tableView reloadData];
+}
+- (void)AbyssSwapFixStartPolling {
+    if (self.AbyssSwapFixTimer || self.AbyssSwapFixTestInput) return;
+    [self AbyssSwapFixPoll];
+    __weak typeof(self) weakSelf = self;
+    self.AbyssSwapFixTimer = [NSTimer timerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer) {
+        (void)timer;
+        [weakSelf AbyssSwapFixPoll];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:self.AbyssSwapFixTimer forMode:NSRunLoopCommonModes];
+}
+- (void)AbyssSwapFixStopPolling {
+    [self.AbyssSwapFixTimer invalidate];
+    self.AbyssSwapFixTimer = nil;
+    self.AbyssSwapFixGeneration += 1;
+    self.AbyssSwapFixReading = NO;
+}
+- (void)AbyssSwapFixPoll {
+    if (self.AbyssSwapFixReading || self.AbyssSwapFixTestInput || !self.AbyssSwapFixVisible) return;
+    self.AbyssSwapFixReading = YES;
+    NSUInteger generation = self.AbyssSwapFixGeneration;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(self.AbyssSwapFixIOQueue, ^{
+        @autoreleasepool {
+            NSString *error = nil;
+            NSDictionary *report = nil;
+            int fd = AbyssSwapFixOpenDirectory(YES, &error);
+            if (fd >= 0) {
+                BOOL missing = NO;
+#if ABYSS_SWAPFIX_UI_TEST
+                uid_t statusOwner = getuid();
+#else
+                uid_t statusOwner = 0;
+#endif
+                report = AbyssSwapFixReadJSON(fd, "status.json", statusOwner, 0644,
+                    AbyssSwapFixStatusLimit, &missing, &error);
+                if (missing) error = @"尚无服务报告。请确认已安装并启动 root 服务；不会自动请求验证。";
+                close(fd);
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                typeof(self) strongSelf = weakSelf;
+                if (!strongSelf || strongSelf.AbyssSwapFixGeneration != generation || !strongSelf.AbyssSwapFixVisible) return;
+                strongSelf.AbyssSwapFixReading = NO;
+                [strongSelf AbyssSwapFixReceiveReport:report error:error];
+            });
+        }
+    });
+}
+
+- (void)AbyssSwapFixReceiveReport:(NSDictionary *)report error:(NSString *)error {
+    if (report && !AbyssSwapFixValidateStatus(report)) {
+        error = @"报告字段或类型不符合协议，未将其解释为检测成功。";
+        report = nil;
+    }
+    self.AbyssSwapFixReport = report;
+    if (error) {
+        self.AbyssSwapFixDisplayState = @"failure";
+        self.AbyssSwapFixDisplayMessage = self.AbyssSwapFixActiveRequestID ?
+            [error stringByAppendingString:@" 已提交的请求可能仍在运行，不会自动重发。"] : error;
+    } else if (!report) {
+        self.AbyssSwapFixDisplayState = self.AbyssSwapFixActiveRequestID ? @"pending" : @"idle";
+        self.AbyssSwapFixDisplayMessage = @"暂无报告；不会自动申请内核原语。";
+    } else if (!self.AbyssSwapFixActiveRequestID) {
+        self.AbyssSwapFixDisplayState = @"idle";
+        self.AbyssSwapFixDisplayMessage = @"已读取基础/历史报告，仅供展示。本页面尚未提交验证；报告不构成授权，也不能证明服务当前在线。";
+    } else if (![AbyssSwapFixUUID(report[@"requestID"]) isEqualToString:self.AbyssSwapFixActiveRequestID]) {
+        self.AbyssSwapFixDisplayState = @"pending";
+        self.AbyssSwapFixDisplayMessage = @"等待与本次 UUID 匹配的报告。已忽略其他请求或旧报告的成功状态，不会重发。";
+    } else {
+        NSString *state = report[@"state"];
+        self.AbyssSwapFixDisplayState = [state isEqualToString:@"idle"] ? @"pending" : state;
+        self.AbyssSwapFixDisplayMessage = report[@"message"];
+        if ([state isEqualToString:@"success"]) {
+            self.AbyssSwapFixDisplayMessage = [self.AbyssSwapFixDisplayMessage stringByAppendingString:
+                @" 这仅表示报告中的读取验证通过，不代表已启用扩容。磁盘报告仅用于展示。"];
+        }
+    }
+    if ([self.AbyssSwapFixDisplayState isEqualToString:@"pending"] && self.AbyssSwapFixPendingSince &&
+        -self.AbyssSwapFixPendingSince.timeIntervalSinceNow > 90) {
+        self.AbyssSwapFixDisplayState = @"failure";
+        self.AbyssSwapFixDisplayMessage = @"等待结果超过 90 秒。服务可能仍在运行；继续被动读取结果，不会重发请求或再次初始化。";
+    }
+    [self.tableView reloadData];
+}
+
+- (NSArray<NSArray<NSDictionary *> *> *)AbyssSwapFixRows {
+    NSDictionary *titles = @{@"idle": @"尚未提交验证", @"pending": @"等待 / 正在验证", @"failure": @"未完成 / 验证失败", @"success": @"本次读取验证成功（报告）"};
+    NSString *stateTitle = titles[self.AbyssSwapFixDisplayState ?: @"idle"] ?: @"状态未知";
+    NSString *basic = self.AbyssSwapFixReport[@"basic"][@"message"] ?: @"尚无可用基础报告。";
+    NSString *request = self.AbyssSwapFixActiveRequestID ?: @"未提交";
+    NSString *version = [[NSBundle bundleForClass:self.class] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    if (![version isKindOfClass:NSString.class] || !version.length) version = AbyssSwapFixVersion;
+    NSString *(^limited)(NSString *) = ^NSString *(NSString *text) {
+        return text.length > 1500 ? [[text substringToIndex:1500] stringByAppendingString:@"…（完整内容见 JSON）"] : text;
+    };
+    return @[
+        @[@{@"title": @"运行验证版，尚未启用扩容", @"detail": @"本版只采集基础信息，并在明确确认后验证内核读取。不写入 swap、freezer 或 Jetsam，不提供无效的容量开关。"},
+          @{@"title": @"仅面向指定环境", @"detail": @"RootHide · iPhone16,2\niOS 构建 21D61\n官方 3.0.13-30 basebin libjailbreak.dylib\n其他设备、系统或库版本不在本次适配范围。"}],
+        @[@{@"title": stateTitle, @"detail": limited(self.AbyssSwapFixDisplayMessage ?: @"正在读取报告。")},
+          @{@"title": @"基础报告与请求标识", @"detail": [NSString stringWithFormat:@"%@\n本次 UUID：%@\n磁盘报告仅展示，不作为授权。", limited(basic), request]}],
+        @[@{@"title": @"验证内核读取", @"detail": @"需再次明确确认。每个服务进程仅尝试一次；仅打开页面不会触发。", @"action": @"probe"},
+          @{@"title": @"复制完整 JSON", @"detail": @"复制当前读取到的完整服务报告。", @"action": @"copy"},
+          @{@"title": @"系统分享完整 JSON", @"detail": @"通过系统分享面板导出完整报告。分享前请留意其中的设备与诊断信息。", @"action": @"share"}],
+        @[@{@"title": @"SwapFix 适配版", @"detail": [NSString stringWithFormat:@"作者 Ty · 版本 %@\n这是独立适配的运行验证版，不是原作者版本升级。", version]}]
+    ];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { (void)tableView; return 4; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    (void)tableView;
+    return (NSInteger)[self AbyssSwapFixRows][(NSUInteger)section].count;
+}
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    (void)tableView;
+    return @[@"版本边界与目标环境", @"检测状态", @"手动操作", @"关于"][(NSUInteger)section];
+}
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    (void)tableView;
+    if (section == 1) return @"页面可见时每 2 秒被动读取；离开页面或进入后台即停止轮询。旧报告不代表本次检测成功。";
+    if (section == 2) return @"发送后本设置进程不再发送第二次请求。再次验证须手动重启服务及设置进程，并重新明确确认；不会自动执行重启。";
+    return nil;
+}
+- (BOOL)AbyssSwapFixActionEnabled:(NSString *)action {
+    if ([action isEqualToString:@"probe"]) return !AbyssSwapFixSubmissionAttempted && !self.AbyssSwapFixActiveRequestID && !self.AbyssSwapFixConfirming;
+    return self.AbyssSwapFixReport != nil;
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"AbyssSwapFixCell"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"AbyssSwapFixCell"];
+    NSDictionary *row = [self AbyssSwapFixRows][(NSUInteger)indexPath.section][(NSUInteger)indexPath.row];
+    NSString *action = row[@"action"];
+    BOOL enabled = action && [self AbyssSwapFixActionEnabled:action];
+    cell.textLabel.text = row[@"title"];
+    cell.detailTextLabel.text = row[@"detail"];
+    cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody compatibleWithTraitCollection:self.traitCollection];
+    cell.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline compatibleWithTraitCollection:self.traitCollection];
+    cell.textLabel.adjustsFontForContentSizeCategory = YES;
+    cell.detailTextLabel.adjustsFontForContentSizeCategory = YES;
+    cell.textLabel.numberOfLines = 0;
+    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.lineBreakMode = NSLineBreakByWordWrapping;
+    cell.detailTextLabel.lineBreakMode = NSLineBreakByWordWrapping;
+    cell.textLabel.textColor = action ? (enabled ? self.view.tintColor : UIColor.tertiaryLabelColor) : UIColor.labelColor;
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    cell.selectionStyle = enabled ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+    cell.accessoryType = enabled ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
+    cell.accessibilityIdentifier = action ? [@"AbyssSwapFix.action." stringByAppendingString:action] :
+        [NSString stringWithFormat:@"AbyssSwapFix.info.%ld.%ld", (long)indexPath.section, (long)indexPath.row];
+    cell.accessibilityTraits = action ? (UIAccessibilityTraitButton | (enabled ? 0 : UIAccessibilityTraitNotEnabled)) : UIAccessibilityTraitStaticText;
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSString *action = [self AbyssSwapFixRows][(NSUInteger)indexPath.section][(NSUInteger)indexPath.row][@"action"];
+    if (!action || ![self AbyssSwapFixActionEnabled:action]) return;
+    if ([action isEqualToString:@"probe"]) [self AbyssSwapFixConfirmProbe];
+    else [self AbyssSwapFixExportJSON:[action isEqualToString:@"share"] sourceIndexPath:indexPath];
+}
+
+- (void)AbyssSwapFixNotice:(NSString *)message {
+    if (self.presentedViewController) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"SwapFix 适配版" message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)AbyssSwapFixConfirmProbe {
+    if (![self AbyssSwapFixActionEnabled:@"probe"] || self.presentedViewController) return;
+    self.AbyssSwapFixConfirming = YES;
+    [self.tableView reloadData];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"确认验证内核读取？"
+        message:@"将申请内核读取原语，并调用库的 init。init 涉及进程映射初始化，存在副作用与失败风险。\n\n仅执行受控读取，不修改 swap/freezer 参数，不写 Jetsam，也不会启用扩容。每个服务进程仅尝试一次，失败不会自动重试。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+        (void)action;
+        weakSelf.AbyssSwapFixConfirming = NO;
+        [weakSelf.tableView reloadData];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"我已了解，开始验证" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        (void)action;
+        weakSelf.AbyssSwapFixConfirming = NO;
+        [weakSelf AbyssSwapFixSubmitConfirmedProbe];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)AbyssSwapFixSubmitConfirmedProbe {
+    if (AbyssSwapFixSubmissionAttempted || self.AbyssSwapFixActiveRequestID) return;
+    AbyssSwapFixSubmissionAttempted = YES;
+    NSString *requestID = NSUUID.UUID.UUIDString;
+    AbyssSwapFixSubmittedRequestID = requestID;
+    self.AbyssSwapFixActiveRequestID = requestID;
+    self.AbyssSwapFixPendingSince = NSDate.date;
+    self.AbyssSwapFixDisplayState = @"pending";
+    self.AbyssSwapFixDisplayMessage = @"正在提交本次明确确认的请求；不会自动重发。";
+    [self.tableView reloadData];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(self.AbyssSwapFixIOQueue, ^{
+        @autoreleasepool {
+            NSString *error = nil;
+            BOOL ok = NO;
+            if (getuid() != AbyssSwapFixMobileUID() || geteuid() != AbyssSwapFixMobileUID()) {
+                error = @"设置面板不是预期的 mobile 身份，已拒绝发送。";
+            } else {
+                int fd = AbyssSwapFixOpenDirectory(YES, &error);
+                if (fd >= 0) {
+                    NSDictionary *request = @{@"schema": @1, @"action": @"probe", @"requestID": requestID};
+                    ok = AbyssSwapFixWriteJSON(fd, "request.json", request, 0600, AbyssSwapFixRequestLimit, &error);
+                    close(fd);
+                }
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                typeof(self) strongSelf = weakSelf;
+                if (!strongSelf) return;
+                strongSelf.AbyssSwapFixDisplayState = ok ? @"pending" : @"failure";
+                strongSelf.AbyssSwapFixDisplayMessage = ok ? @"请求已提交，等待同 UUID 的服务报告；不会重复发送。" :
+                    [(error ?: @"请求发送失败。") stringByAppendingString:@" 为避免重复初始化，本设置进程不再重试。"];
+                [strongSelf.tableView reloadData];
+                if (ok) [strongSelf AbyssSwapFixPoll];
+            });
+        }
+    });
+}
+
+- (void)AbyssSwapFixExportJSON:(BOOL)share sourceIndexPath:(NSIndexPath *)indexPath {
+    if (!self.AbyssSwapFixReport) { [self AbyssSwapFixNotice:@"暂无有效服务报告。"]; return; }
+    NSError *error = nil;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:self.AbyssSwapFixReport
+        options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys error:&error];
+    NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    if (error || !text) { [self AbyssSwapFixNotice:@"完整报告 JSON 编码失败，未导出。"]; return; }
+    if (!share) {
+        UIPasteboard.generalPasteboard.string = text;
+        [self AbyssSwapFixNotice:@"已复制完整 JSON。报告仅用于诊断展示，不作为授权凭据。"]; return;
+    }
+    if (self.presentedViewController) return;
+    UIActivityViewController *controller = [[UIActivityViewController alloc] initWithActivityItems:@[text] applicationActivities:nil];
+    UIPopoverPresentationController *popover = controller.popoverPresentationController;
+    if (popover) {
+        popover.sourceView = self.tableView;
+        popover.sourceRect = [self.tableView rectForRowAtIndexPath:indexPath];
+        popover.permittedArrowDirections = UIPopoverArrowDirectionAny;
+    }
+    [self presentViewController:controller animated:YES completion:nil];
+}
+
+#if ABYSS_SWAPFIX_UI_TEST
+- (void)AbyssSwapFixInjectStatusForTesting:(NSDictionary *)status activeRequestID:(NSString *)requestID {
+    NSAssert(NSThread.isMainThread, @"测试注入必须在主线程执行");
+    [self loadViewIfNeeded];
+    self.AbyssSwapFixTestInput = YES;
+    [self AbyssSwapFixStopPolling];
+    self.AbyssSwapFixActiveRequestID = AbyssSwapFixUUID(requestID);
+    self.AbyssSwapFixPendingSince = self.AbyssSwapFixActiveRequestID ? NSDate.date : nil;
+    [self AbyssSwapFixReceiveReport:status error:nil];
+}
+- (void)AbyssSwapFixInjectReadErrorForTesting:(NSString *)message {
+    NSAssert(NSThread.isMainThread, @"测试注入必须在主线程执行");
+    [self loadViewIfNeeded];
+    self.AbyssSwapFixTestInput = YES;
+    [self AbyssSwapFixStopPolling];
+    [self AbyssSwapFixReceiveReport:nil error:message];
+}
+- (NSDictionary *)AbyssSwapFixPresentationForTesting {
+    [self loadViewIfNeeded];
+    return @{@"state": self.AbyssSwapFixDisplayState ?: @"idle", @"message": self.AbyssSwapFixDisplayMessage ?: @"",
+             @"activeRequestID": self.AbyssSwapFixActiveRequestID ?: (id)NSNull.null,
+             @"canRequest": @([self AbyssSwapFixActionEnabled:@"probe"]),
+             @"report": self.AbyssSwapFixReport ?: (id)NSNull.null};
+}
+#endif
+@end
+
+#if ABYSS_SWAPFIX_UI_TEST
+@implementation AbyssSwapFixPrefsController
+@end
+#else
+@interface AbyssSwapFixPrefsController ()
+@property (nonatomic, strong) AbyssSwapFixTableController *AbyssSwapFixContentController;
+@property (nonatomic, strong) id AbyssSwapFixSpecifier;
+@property (nonatomic, weak) id AbyssSwapFixParentController;
+@property (nonatomic, weak) id AbyssSwapFixRootController;
+@end
+
+@implementation AbyssSwapFixPrefsController
+- (instancetype)init { return [super initWithNibName:nil bundle:nil]; }
+- (instancetype)initForContentSize:(CGSize)size {
+    self = [self init];
+    if (self) self.preferredContentSize = size;
+    return self;
+}
+- (instancetype)initForContentSize:(CGSize)size parentController:(id)parent {
+    self = [self initForContentSize:size];
+    if (self) [self setParentController:parent];
+    return self;
+}
+- (void)setSpecifier:(id)specifier {
+    self.AbyssSwapFixSpecifier = specifier;
+    self.AbyssSwapFixContentController.specifier = specifier;
+}
+- (id)specifier { return self.AbyssSwapFixSpecifier; }
+- (void)setParentController:(id)parent {
+    self.AbyssSwapFixParentController = parent;
+    self.AbyssSwapFixContentController.parentController = parent;
+}
+- (id)parentController { return self.AbyssSwapFixParentController; }
+- (void)setRootController:(id)root {
+    self.AbyssSwapFixRootController = root;
+    self.AbyssSwapFixContentController.rootController = root;
+}
+- (id)rootController { return self.AbyssSwapFixRootController; }
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"SwapFix 适配版";
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    AbyssSwapFixTableController *content = [[AbyssSwapFixTableController alloc] init];
+    self.AbyssSwapFixContentController = content;
+    content.specifier = self.AbyssSwapFixSpecifier;
+    content.parentController = self.AbyssSwapFixParentController;
+    content.rootController = self.AbyssSwapFixRootController;
+    [self addChildViewController:content];
+    content.view.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:content.view];
+    [NSLayoutConstraint activateConstraints:@[
+        [content.view.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [content.view.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [content.view.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [content.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+    ]];
+    [content didMoveToParentViewController:self];
+    // 标准 containment 传递显示/消失与 trait，唯一表格自身管理轮询清理。
+}
+@end
+#endif

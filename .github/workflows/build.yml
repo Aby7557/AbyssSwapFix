@@ -1,0 +1,110 @@
+name: Build AbyssSwapFix
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: '全部验收通过后发布运行验证版（不覆盖旧标签）'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: abyss-swapfix-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+  THEOS: ${{ github.workspace }}/theos-roothide
+  SDK_SOURCE: ${{ github.workspace }}/sdk-source
+  THEOS_REVISION: 958fea4f779943505b15b93c88bb4db8d97b346d
+  SDK_REVISION: 0222fd5413cf4b9af096f37b4621afa2688572f7
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '16.4'
+      - name: 只读版本门控
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 scripts/package_tools.py version --tag "$RELEASE_TAG")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: roothide/theos
+          ref: ${{ env.THEOS_REVISION }}
+          path: theos-roothide
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: theos/sdks
+          ref: ${{ env.SDK_REVISION }}
+          path: sdk-source
+          sparse-checkout: iPhoneOS16.5.sdk
+          persist-credentials: false
+      - name: 安装构建依赖及固定SDK
+        run: |
+          set -euo pipefail
+          brew install ldid dpkg xz
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+          echo "$THEOS/bin" >> "$GITHUB_PATH"
+          test ! -d "$THEOS/sdks/iPhoneOS16.5.sdk"
+          mkdir -p "$THEOS/sdks"
+          cp -R "$SDK_SOURCE/iPhoneOS16.5.sdk" "$THEOS/sdks/"
+      - name: 真实Theos编译RootHide双切片
+        run: sh build.sh roothide
+      - name: 真实UIKit模拟器布局与交互验收
+        run: python3 scripts/run_ui.py
+      - name: 严格验包并记录本次SHA和工件
+        run: python3 scripts/package_tools.py verify --output artifacts/roothide
+      - name: 上传已验证交付工件
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages-roothide
+          path: artifacts/roothide/*
+          if-no-files-found: error
+      - name: 无论成功失败保留UIKit证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-evidence
+          path: |
+            artifacts/ui/*
+            ui-build/*.log
+          if-no-files-found: warn
+  release:
+    needs: build
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-roothide
+          path: release-packages/packages-roothide
+      - name: 重验所有工件校验和和本次提交
+        run: python3 scripts/package_tools.py stage --incoming release-packages --output release-assets --commit "$GITHUB_SHA"
+      - name: 原子创建只属于本次SHA的新标签和Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_VERSION: ${{ needs.build.outputs.version }}
+        run: python3 scripts/release.py

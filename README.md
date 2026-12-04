@@ -1,0 +1,84 @@
+# SwapFix 适配版 · AbyssSwapFix
+
+**1.0.0 · 作者 Ty · 仅 RootHide · 运行验证版，尚未启用扩容。**
+
+本项目是独立重写的运行验证工程，不是原作者版本升级，不复用或分发原版可执行文件、内核镜像、IPA、用户报告或设备截图。
+
+## 实际交付功能与边界
+
+- `AbyssSwapFixDaemon`：以真实 UID/EUID 0 运行的被动服务。启动仅采集基础信息，不加载内核原语；只有设置面板明确确认、提交合法 UUID 请求之后才尝试读取验证。
+- 中文 PreferenceLoader 面板：显示环境、基础/运行报告及版本边界，提供确认后验证、复制完整 JSON、系统分享。没有外观可调实则无效的容量或保护开关。
+- 本版不编入内核写入、Jetsam 优先级修改、swap/freezer 参数修改，不含 Hook、不注入 SpringBoard。
+- 每个服务进程仅允许一次原语初始化尝试；失败不自动重试。读取成功只证明该次身份检查和读取路径通过，不代表 swap 扩容已经启用。
+- 原语库的 `init` 涉及进程映射初始化，仍有副作用及失败风险；“受控读取”不等于“初始化零风险”。
+
+## 支持范围
+
+| 项目 | 范围 |
+|---|---|
+| 包标识 | `com.abyss.swapfix` |
+| Debian 架构 | `iphoneos-arm64e`，RootHide |
+| Mach-O 切片 | `arm64` + `arm64e` |
+| 指定环境 | iPhone16,2 / iOS build 21D61 / 官方 3.0.13-30 basebin libjailbreak |
+| 编译部署下限 | iOS 16.0；不代表该版本或其他设备已实测 |
+| 作者、首版 | Ty / 1.0.0 |
+
+工具安装到逻辑路径 `/usr/libexec/AbyssSwapFixDaemon`，面板安装到 `/Library/PreferenceBundles/AbyssSwapFixPrefs.bundle`。RootHide 由其官方工具链处理安装根；源码通过官方 `<roothide.h>` / `jbroot()` 解析逻辑路径，不搜索随机根目录。两个目标均显式链接 `libroothide`。
+
+## 安装与使用
+
+1. 下载**本次 CI 已验包**的 `com.abyss.swapfix_1.0.0_iphoneos-arm64e-roothide.deb`，核对同批 `SHA256SUMS`、`provenance.json` 与 `verification.json`。
+2. 用户自行决定是否在匹配的 RootHide 环境安装。仓库和 CI 不连接设备、不自动安装。
+3. 本包不含安装/卸载维护脚本，不主动 `killall Preferences`，不在安装时申请原语。launchd 配置 `RunAtLoad=true`、`KeepAlive=false`，启动只做基础报告；服务未加载时需用户通过已确认的越狱服务管理方式加载或在下一次正常加载 launchd 项目时启动。不要把无报告误认为已检测成功。
+4. 打开设置面板先阅读“运行验证版，尚未启用扩容”。需要验证时，点击“验证内核读取”，再次阅读初始化风险并确认。仅打开页面/确认框不会发出请求。
+5. 等待同 UUID 报告。失败、超时或旧报告不会自动重发。服务退出也不会由 KeepAlive 无限重启。若确需再次验证，用户须自行重启服务及设置进程并重新确认。
+6. 可复制/分享完整 JSON；分享前检查诊断信息，不将真实报告自动上传到本公开仓库。
+
+### IPC 与权限
+
+通信逻辑目录为 `/var/mobile/Library/Application Support/AbyssSwapFix`，经 RootHide `jbroot()` 转换。末级目录由 daemon 创建，mobile 所有、0700；请求由 mobile 写入且0600，状态由 root 写入且0644。实现执行目录 fd、`O_NOFOLLOW`、文件类型、所有者、大小和权限校验，拒绝不可信符号链接与目录替换。状态文件仅供展示，不构成授权凭据。请求 schema 与状态类型定义见 `Shared/AbyssSwapFixProtocol.h`。
+
+## 构建与远端验收
+
+遵循本项目约定：**不运行本地 doctor、测试、语法检查或编译；实际构建和验收由 macOS GitHub Actions 完成。**
+
+- runner：macOS 15；Xcode 16.4。
+- Theos：`roothide/theos@958fea4f779943505b15b93c88bb4db8d97b346d`，子模块按 gitlink 固定。
+- SDK：`theos/sdks@0222fd5413cf4b9af096f37b4621afa2688572f7` 中的 iPhoneOS16.5.sdk。
+- 主工程和面板共用 `AbyssSwapFixBuild.mk`；Rootless/rootful 被明确拒绝。
+- main/PR/手动 `publish=false`：只构建和上传工件，不创建 Release。
+- `v*` 标签或手动 `publish=true`：全部构建、UIKit 验收和验包通过后才进入独立发布任务。标签必须等于 `v` + control 版本，必须指向本次 SHA；已有 Release 或其他 SHA 的旧标签一律拒绝覆盖。
+
+远端执行的关键命令：
+
+```sh
+sh build.sh roothide
+python3 scripts/run_ui.py
+python3 scripts/package_tools.py verify --output artifacts/roothide
+```
+
+验包读取**最终实际 DEB**，校验严格路径清单、包版本/作者/依赖/架构、arm64+arm64e 真实 Mach-O 切片、禁止写入/Hook 符号、RootHide 动态库链接、daemon entitlements、root 所有权和安全权限、无维护脚本、无注入目录、launchd 被动服务、入口/Info 一致性及 29/58/87px 三倍率纯齿轮图标。验包不能替代真机安装、签名执行和 root 权限验证。
+
+### UIKit 界面验收
+
+`run_ui.py` 使用模拟器 SDK 直接将**真实 `Prefs/AbyssSwapFixPrefs.m`** 和 harness 编入 UIKit App，不复制 UI，不使用静态图片或 HTML 替身。`ABYSS_SWAPFIX_UI_TEST=1` 只隔离越狱路径及外部状态输入。
+
+场景为 iPhone SE 3 尺寸小屏、横屏、辅助功能最大字体。断言覆盖真实 UIWindow/导航/UITableView、实际字体变大、文字截断和重叠、44pt 行区域、滚动到底部、历史成功隔离、UUID 匹配、等待/失败/成功态，以及真实确认弹窗在确认前不写请求。输出每场景 JSON、系统截图及页面状态截图；崩溃、超时、缺结果、断言失败均阻断发布。
+
+**模拟器不能证明 PreferenceLoader 在设置进程中加载成功、真实设备权限正确、内核原语运行成功或扩容生效。** 面板需遵守具体 PreferenceLoader 的控制器入口约定：上游 `controllerForSpecifier:` 存在 `PSViewController` 子类检查，不能仅靠 `isController`/`NSPrincipalClass` 声称任意 `UITableViewController` 自动兼容。真实加载由真机单独验收。
+
+### 工件
+
+成功任务上传 `packages-roothide`：DEB、绑定当前 HEAD 的源码 ZIP、UIKit 截图/报告 ZIP、SHA256SUMS、provenance.json、verification.json。失败也尽可能上传 `ui-evidence` 与模拟器日志。发布任务重新校验完整工件清单、每个 SHA256 和当前源码提交，不拼接其他构建的旧产物。
+
+目前测试状态以**对应提交的 Actions 结果**为准；本文没有预先声明构建或真机已通过。验收后仍需人工查看小屏、横屏、大字体截图，并单独记录真机未测项。
+
+## 公开来源
+
+- [RootHide 开发说明与 entitlement](https://github.com/roothide/Developer)
+- [RootHide 官方 Theos](https://github.com/roothide/theos)
+- [官方 RootHide 头文件](https://github.com/roothide/headers)
+- [RootHide PreferenceLoader](https://github.com/roothide/PreferenceLoader)
+- [Theos SDK 仓库](https://github.com/theos/sdks)
+
+仓库只保存自行实现的源码、默认图标和公开来源说明。不提交设备内存内容、原厂内核二进制或用户隐私数据。

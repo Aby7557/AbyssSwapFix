@@ -1,0 +1,29 @@
+{
+  "schema": 2,
+  "name": "SwapFix",
+  "class_prefix": "AbyssSwapFix",
+  "package": "com.abyss.swapfix",
+  "author": "Ty",
+  "preferences": true,
+  "version": "1.0.0",
+  "sdk_version": "16.5",
+  "deployment_ios": "16.0",
+  "schemes": [
+    "roothide"
+  ],
+  "architectures": [
+    "arm64",
+    "arm64e"
+  ],
+  "toolchain": {
+    "theos_revision": "958fea4f779943505b15b93c88bb4db8d97b346d",
+    "sdk_revision": "0222fd5413cf4b9af096f37b4621afa2688572f7"
+  },
+  "ci": {
+    "runner": "macos-15",
+    "xcode": "16.4",
+    "schemes": [
+      "roothide"
+    ]
+  }
+}

@@ -165,10 +165,12 @@ def stage(incoming,output,commit):
 def main():
     p=argparse.ArgumentParser(); sub=p.add_subparsers(dest='action',required=True)
     q=sub.add_parser('version');q.add_argument('--tag',default='')
+    q=sub.add_parser('inspect');q.add_argument('--package',required=True)
     q=sub.add_parser('verify');q.add_argument('--output',required=True)
     q=sub.add_parser('stage');q.add_argument('--incoming',required=True);q.add_argument('--output',required=True);q.add_argument('--commit',required=True)
     a=p.parse_args()
     if a.action=='version': print(version(a.tag))
+    elif a.action=='inspect': print(json.dumps(inspect(Path(a.package)),ensure_ascii=False,indent=2))
     elif a.action=='verify': verify(a.output)
     else: stage(a.incoming,a.output,a.commit)
 if __name__=='__main__': main()

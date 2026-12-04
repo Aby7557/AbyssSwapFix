@@ -68,6 +68,8 @@ jobs:
           cp -R "$SDK_SOURCE/iPhoneOS16.5.sdk" "$THEOS/sdks/"
       - name: 真实Theos编译RootHide双切片
         run: sh build.sh roothide
+      - name: 前置严格验包尽早发现载荷问题
+        run: python3 scripts/package_tools.py inspect --package packages/roothide/*.deb
       - name: 真实UIKit模拟器布局与交互验收
         run: python3 scripts/run_ui.py
       - name: 严格验包并记录本次SHA和工件

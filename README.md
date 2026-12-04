@@ -42,7 +42,7 @@
 
 遵循本项目约定：**不运行本地 doctor、测试、语法检查或编译；实际构建和验收由 macOS GitHub Actions 完成。**
 
-- runner：macOS 15；Xcode 16.4。
+- runner：`macos-15-intel`（macOS 15 x64）；Xcode 16.4。`macos-15` 当前映射到 arm64，曾因官方容量不足未获分配而失败；改用官方支持且预装 Xcode 16.4 的 Intel 标签，不改变目标 DEB 双切片或验收范围。
 - Theos：`roothide/theos@958fea4f779943505b15b93c88bb4db8d97b346d`，子模块按 gitlink 固定。
 - SDK：`theos/sdks@0222fd5413cf4b9af096f37b4621afa2688572f7` 中的 iPhoneOS16.5.sdk。
 - 主工程和面板共用 `AbyssSwapFixBuild.mk`；Rootless/rootful 被明确拒绝。

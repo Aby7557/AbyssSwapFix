@@ -24,7 +24,7 @@ env:
   SDK_REVISION: 0222fd5413cf4b9af096f37b4621afa2688572f7
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -90,7 +90,7 @@ jobs:
   release:
     needs: build
     if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.publish)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     permissions:
       contents: write
     steps:

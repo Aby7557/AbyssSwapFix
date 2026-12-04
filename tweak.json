@@ -20,7 +20,7 @@
     "sdk_revision": "0222fd5413cf4b9af096f37b4621afa2688572f7"
   },
   "ci": {
-    "runner": "macos-15",
+    "runner": "macos-15-intel",
     "xcode": "16.4",
     "schemes": [
       "roothide"

@@ -181,7 +181,7 @@ static void AbyssSwapFixScreenshot(UIWindow *window, NSString *suffix) {
     });
 }
 - (void)AbyssSwapFixFinish {
-    NSDictionary *result=@{@"schema":@1,@"scenario":AbyssSwapFixScenario,@"passed":@(AbyssSwapFixFailures.count==0),@"assertions":@(AbyssSwapFixAssertions),@"failures":AbyssSwapFixFailures,@"width":@(self.window.bounds.size.width),@"height":@(self.window.bounds.size.height),@"fontCategory":self.panel.traitCollection.preferredContentSizeCategory,@"states":@[@"idle",@"stale-success",@"pending",@"failure",@"success",@"confirmation"],@"isolation":@"RootHide路径和状态文件输入；生产面板、UITableView与原生确认框未替换"};
+    NSDictionary *result=@{@"schema":@1,@"scenario":AbyssSwapFixScenario,@"passed":(AbyssSwapFixFailures.count==0 ? @YES : @NO),@"assertions":@(AbyssSwapFixAssertions),@"failures":AbyssSwapFixFailures,@"width":@(self.window.bounds.size.width),@"height":@(self.window.bounds.size.height),@"fontCategory":self.panel.traitCollection.preferredContentSizeCategory,@"states":@[@"idle",@"stale-success",@"pending",@"failure",@"success",@"confirmation"],@"isolation":@"RootHide路径和状态文件输入；生产面板、UITableView与原生确认框未替换"};
     NSError *error=nil;
     NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:&error];
     NSString *file=[AbyssSwapFixOutput stringByAppendingPathComponent:[AbyssSwapFixScenario stringByAppendingString:@".json"]];

@@ -1,4 +1,4 @@
-# UI 集成契约（1.0.1）
+# UI 集成契约（1.0.2）
 
 ## 入口与同源页面
 
@@ -27,7 +27,7 @@ scripts/ui/AbyssSwapFixHarness.m 已同步真实成功 fixture，并补充非完
 
 本轮不执行本地测试、语法检查或编译；由对应提交的远端 CI 提供构建、验包及 UIKit 结果。模拟器通过不代表真机内核读取、权限、PSViewController 包装或 PreferenceLoader 加载已验证。
 
-## 本地诊断导出（1.0.1）
+## 本地诊断导出（1.0.2）
 
 - 复制/分享不再依赖服务报告存在。导出顶层 `kind=local_diagnostic`、`source=preferences_process`，与服务协议分离；`serviceReport` 为通过当前版本协议校验的磁盘报告或 null。
 - `local.resolvedTargetPath` 是导出时官方路径解析的实际返回；`local.identity` 记录 UID/EUID/GID/EGID/PID。`local.lastRead` 和 `local.submission` 分别保留读取与请求发布的观察，不以轮询覆盖原始提交失败。

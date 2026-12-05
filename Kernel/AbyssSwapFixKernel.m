@@ -21,9 +21,11 @@ static const uint64_t AbyssSwapFixCommon = UINT64_C(0xfffffff02a5a1000);
 static const uint64_t AbyssSwapFixCommonSize = UINT64_C(0x57824);
 static NSString * const AbyssSwapFixKernelUUID = @"5301F8A1-054D-31CB-BC1E-FF61B6C3E6CA";
 static NSString * const AbyssSwapFixCollectionUUID = @"470634AC-3B63-20D3-73C9-D276C11F38BB";
-static NSString * const AbyssSwapFixNotice = @"运行验证版，尚未启用扩容。仅进行读取检测；加载库及初始化可能执行构造器、申请原语和建立进程映射，不是无副作用检测；不修改 swap/freezer 参数或 Jetsam。";
+static NSString * const AbyssSwapFixNotice = @"仅在已分配资源内启用 App swap 策略；不扩大启动资源、不改 freezer/Jetsam。初始化会建立映射；配置回读成功不代表容量或后台效果已实测。";
 static pthread_mutex_t AbyssSwapFixProbeLock = PTHREAD_MUTEX_INITIALIZER;
 static BOOL AbyssSwapFixProbeAttempted = NO;
+static BOOL AbyssSwapFixSessionReady = NO;
+static uint64_t AbyssSwapFixSessionPrefix[5];
 // 不调用 dlclose：初始化失败也可能已经交接部分映射，必须保留至进程结束。
 static void *AbyssSwapFixLibraryHandle = NULL;
 
@@ -53,6 +55,7 @@ typedef struct {
     const char *name;
     const char *hash;
     const char *hashKind;
+    uint64_t rootID;
 } AbyssSwapFixPinnedFile;
 enum { AbyssSwapFixFileCount = 4, AbyssSwapFixSymbolCount = 3 };
 
@@ -195,6 +198,8 @@ static BOOL AbyssSwapFixCheckMode(const struct stat *s, BOOL directory, NSString
             @(s->st_size), 0, @"file_size_policy");
     return YES;
 }
+#import "AbyssSwapFixDeployment.h"
+
 static BOOL AbyssSwapFixHash(AbyssSwapFixPinnedFile *file, NSMutableDictionary *details,
                              BOOL requireMatch, NSString **error) {
     NSString *object = [NSString stringWithUTF8String:file->name];
@@ -242,7 +247,13 @@ static BOOL AbyssSwapFixHash(AbyssSwapFixPinnedFile *file, NSMutableDictionary *
         @"expectedSHA256Kind": file->hashKind ? [NSString stringWithUTF8String:file->hashKind] : @"pinned_reference",
         @"observedSHA256": [NSString stringWithUTF8String:hex], @"hashedBytes": @(offset), @"hashLimitBytes": @(32 * 1024 * 1024),
         @"identityVerified": @YES, @"referenceMatch": @(strcmp(hex, file->hash) == 0)};
-    if (requireMatch && strcmp(hex, file->hash) != 0)
+    BOOL transformed = NO;
+    if (requireMatch && strcmp(hex, file->hash) != 0 && file->rootID) {
+        transformed = AbyssSwapFixOfficialDeployment(file->fd, (size_t)before.st_size, file->hash, file->rootID);
+        struct stat final; if(fstat(file->fd,&final)!=0 || !AbyssSwapFixSameFile(&before,&final)) transformed=NO;
+        if(transformed) details[@"officialDeploymentVerified"]=@YES;
+    }
+    if (requireMatch && strcmp(hex, file->hash) != 0 && !transformed)
         return AbyssSwapFixFileFailure(details, error, @"probe.sha256.mismatch", object, @"sha256",
             [NSString stringWithUTF8String:file->hash], [NSString stringWithUTF8String:hex], 0, @"unknown_build");
     return YES;
@@ -723,12 +734,14 @@ static BOOL AbyssSwapFixMach(AbyssSwapFixReadFunction readFunction, uint64_t add
     return YES;
 }
 
-NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
+#import "AbyssSwapFixPolicy.h"
+
+static NSDictionary *AbyssSwapFixRun(NSString *libraryPath, NSString *action) {
     pthread_mutex_lock(&AbyssSwapFixProbeLock);
     BOOL attempted = AbyssSwapFixProbeAttempted;
     AbyssSwapFixProbeAttempted = YES;
     pthread_mutex_unlock(&AbyssSwapFixProbeLock);
-    if (attempted) return AbyssSwapFixResult(NO, @"probe.once",
+    if (attempted && !AbyssSwapFixSessionReady) return AbyssSwapFixResult(NO, @"probe.once",
         @"本进程已接受过一次检测；为避免重复初始化，请重启服务后重新确认。",
         @{@"notice": AbyssSwapFixNotice, @"restartRequired": @YES});
 
@@ -800,6 +813,13 @@ NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
         {.fd = -1, .name = "libroothider.dylib", .hash = "5f91ba485be7f150e0f8984ba008030d3ad959e40a429fee5492d74ad0791e30"},
         {.fd = -1, .name = "libxpf.dylib", .hash = "494e007a9c6c152be106a2f78973876939bbbe1c98cd8609fba3124515ba8c29"}
     };
+    NSString *rootName=directory.stringByDeletingLastPathComponent.lastPathComponent;
+    uint64_t rootID=0;
+    if([rootName hasPrefix:@".jbroot-"] && rootName.length==24) {
+        NSScanner *scanner=[NSScanner scannerWithString:[rootName substringFromIndex:8]];
+        unsigned long long parsed=0; if([scanner scanHexLongLong:&parsed] && scanner.isAtEnd) rootID=parsed;
+    }
+    for(size_t i=0;i<AbyssSwapFixFileCount;i++) files[i].rootID=rootID;
     @try {
         details[@"libraryPath"] = canonical;
         details[@"dependencyPolicy"] = @"主库及 libchoma/libroothider/libxpf 按官方散列校验；Apple 系统库及独立安装的可选 ElleKit/CydiaSubstrate 依赖运行环境信任链，不在同源散列证明范围。";
@@ -835,11 +855,11 @@ NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
         for (uint32_t i = 0; i < loadedCount; i++) {
             const char *path = _dyld_get_image_name(i);
             const char *name = path ? strrchr(path, '/') : NULL;
-            if (path && strcmp(name ? name + 1 : path, "libjailbreak.dylib") == 0)
+            if (!AbyssSwapFixSessionReady && path && strcmp(name ? name + 1 : path, "libjailbreak.dylib") == 0)
                 return AbyssSwapFixResult(NO, @"probe.preloaded", @"主库在本次检测前已经加载，不能证明初始化状态；请使用不预加载主库的独立服务。", details);
         }
         dlerror();
-        AbyssSwapFixLibraryHandle = dlopen(canonical.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+        if (!AbyssSwapFixSessionReady) AbyssSwapFixLibraryHandle = dlopen(canonical.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
         if (!AbyssSwapFixLibraryHandle) {
             const char *loaderError = dlerror();
             if (loaderError) details[@"loaderError"] = [NSString stringWithUTF8String:loaderError] ?: @"加载器错误无法解码";
@@ -859,8 +879,8 @@ NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
             return AbyssSwapFixResult(NO, @"probe.privilege", @"加载后 UID/EUID 不再同时为 0，未调用初始化。", details);
         AbyssSwapFixInitializeFunction initialize = (AbyssSwapFixInitializeFunction)symbols[0];
         AbyssSwapFixReadFunction readFunction = (AbyssSwapFixReadFunction)symbols[1];
-        details[@"initializationAttempted"] = @YES;
-        int status = initialize();
+        details[@"initializationAttempted"] = @(!AbyssSwapFixSessionReady);
+        int status = AbyssSwapFixSessionReady ? 0 : initialize();
         details[@"initializationStatus"] = @(status);
         if (status != 0)
             return AbyssSwapFixResult(NO, @"probe.initialize", @"原语初始化返回非零，已停止。可能涉及服务、信任、沙箱或 RootHide 过滤；不自动重试，库保留至进程结束。", details);
@@ -868,6 +888,7 @@ NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
         // gSystemInfo 是结构对象而非指针变量；+0x10 是 SPTM，绝不能拿来作为 kernel base。
         uint64_t prefix[5] = {0};
         memcpy(prefix, symbols[2], sizeof(prefix));
+        if(AbyssSwapFixSessionReady && memcmp(prefix,AbyssSwapFixSessionPrefix,sizeof(prefix))) return AbyssSwapFixResult(NO,@"policy.session",@"已验证会话的系统身份变化，拒绝操作。",details);
         uint64_t slide = prefix[0], staticBase = prefix[1], base = prefix[4];
         details[@"gSystemInfo"] = @{@"slide": AbyssSwapFixHex(slide),
             @"staticBase": AbyssSwapFixHex(staticBase), @"base": AbyssSwapFixHex(base),
@@ -895,6 +916,8 @@ NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
         if (memcmp(prefix, symbols[2], sizeof(prefix)) != 0)
             return AbyssSwapFixResult(NO, @"probe.sysinfoChanged", @"验证过程中 gSystemInfo 发生变化，已停止。", details);
 
+        memcpy(AbyssSwapFixSessionPrefix,prefix,sizeof(prefix));
+        AbyssSwapFixSessionReady=YES;
         // 先完整核对整个表，再读任何目标参数；每项必须落在已验证的 zerofill 公共区。
         const size_t parameterCount = sizeof(AbyssSwapFixParameters) / sizeof(AbyssSwapFixParameters[0]);
         uint64_t addresses[sizeof(AbyssSwapFixParameters) / sizeof(AbyssSwapFixParameters[0])];
@@ -929,10 +952,18 @@ NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
         details[@"valueEncoding"] = @"小端原始位模式；无符号十进制及十六进制字符串；不假定值与历史设备截图一致。";
         details[@"snapshotAtomic"] = @NO;
         details[@"kernelReadVerified"] = @YES;
+        if(![action isEqualToString:@"probe"])
+            return AbyssSwapFixPolicy(action, directoryFD, readFunction, slide, common, end, details);
         return AbyssSwapFixResult(YES, @"probe.complete", @"设备、官方库及同源依赖、原语初始化、内外映像和内部 kernel UUID 均通过验证；已读取 10 项参数。仅验证读取，未启用扩容；各项不是同一时刻的原子快照。", details);
     } @finally {
         for (size_t i = 0; i < AbyssSwapFixFileCount; i++) if (files[i].fd >= 0) close(files[i].fd);
         close(directoryFD);
         // 特意不卸载 AbyssSwapFixLibraryHandle，原语函数及映射保留到服务进程退出。
     }
+}
+
+NSDictionary *AbyssSwapFixProbe(NSString *path) { return AbyssSwapFixRun(path,@"probe"); }
+NSDictionary *AbyssSwapFixOperate(NSString *path, NSString *action) {
+    if(![@[@"apply",@"restore"] containsObject:action]) return AbyssSwapFixResult(NO,@"policy.action",@"拒绝未知操作。",@{});
+    return AbyssSwapFixRun(path,action);
 }

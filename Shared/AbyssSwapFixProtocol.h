@@ -20,7 +20,7 @@
 #endif
 
 // 这里只定义固定路径与受限 JSON 协议；状态文件不是授权凭据。
-static NSString * const AbyssSwapFixVersion = @"1.0.4";
+static NSString * const AbyssSwapFixVersion = @"1.0.5";
 static const NSUInteger AbyssSwapFixRequestLimit = 4096;
 static const NSUInteger AbyssSwapFixStatusLimit = 262144;
 
@@ -78,8 +78,8 @@ static inline BOOL AbyssSwapFixValidateRequest(id object, NSString **requestID, 
     if (![object isKindOfClass:NSDictionary.class] || [object count] != 3 ||
         !AbyssSwapFixIsSchemaOne(object[@"schema"]) ||
         ![object[@"action"] isKindOfClass:NSString.class] ||
-        ![object[@"action"] isEqualToString:@"probe"]) {
-        return AbyssSwapFixFail(error, @"请求必须仅含 schema=1、action=probe 和 UUID requestID。");
+        ![@[@"probe", @"apply", @"restore"] containsObject:object[@"action"]]) {
+        return AbyssSwapFixFail(error, @"请求必须仅含 schema=1、action=probe/apply/restore 和 UUID requestID。");
     }
     NSString *uuid = AbyssSwapFixUUID(object[@"requestID"]);
     if (!uuid) return AbyssSwapFixFail(error, @"requestID 不是有效 UUID。");
@@ -404,7 +404,7 @@ static inline BOOL AbyssSwapFixValidateStatus(id value) {
     if (probe != NSNull.null && !AbyssSwapFixValidateResult(probe)) return NO;
     if ([state isEqualToString:@"success"]) {
         if (!AbyssSwapFixValidateResult(probe) || ![probe[@"ok"] boolValue] ||
-            ![probe[@"stage"] isEqualToString:@"probe.complete"]) return NO;
+            ![@[@"probe.complete",@"policy.complete"] containsObject:probe[@"stage"]]) return NO;
         id verified = probe[@"details"][@"kernelReadVerified"];
         if (![verified isKindOfClass:NSNumber.class] ||
             CFGetTypeID((__bridge CFTypeRef)verified) != CFBooleanGetTypeID() || ![verified boolValue]) return NO;

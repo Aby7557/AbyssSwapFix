@@ -1,3 +1,19 @@
+# SwapFix 适配版 · AbyssSwapFix 1.0.5
+
+作者Ty，仅RootHide，目标iPhone16,2 / iOS17.3.1 (21D61)。本版新增真实受控App swap策略apply/原值恢复，不再只是读取诊断；但不扩大启动预留、不增加文件数，不宣称4GB可用或无限后台。
+
+- 用户自行安装；本包不包含postinst等维护脚本，不自动bootstrap、关闭设置或申请原语。启动仅基础报告。
+- 设置中可直接选择“启用 App swap 策略”，无需先安装另一诊断版。确认后验证官方库部署变换、内核UUID、当前已分配资源及已开启的freezer-swap前提；仅在通过时把一个固定4字节App swap字段从0写1并回读。缺前提明确拒绝，不强开freezer、不猜偏移。
+- root原值事务日志保存在当前basebin的`.AbyssSwapFix-policy.json`，绑定同boot/UUID/slide；写失败尝试恢复，后续可单独确认“恢复策略原值”。不关闭freezer、不终止App、不改Jetsam；恢复不撤销已经发生的换页。卸载前先恢复；卸载服务不等于立即恢复参数。
+- 初始化最多一次尝试，失败不自动重试；成功会话可继续处理明确确认的apply/restore，每次重验身份。没有确认不会写入，不重放启动前请求。
+- “策略操作完成”仅指配置/恢复回读通过，不表示容量扩展已生效。真机安装、原语、压力下换页与后台效果未测。详见IMPLEMENTATION.md。
+- unknown local profile仍隔离；不任意白名单hash，不忽略整段Mach-O头或签名。官方根ID归一化后仍需完整官方摘要一致。
+- 本轮main仅构建CI工件，无tag/Release授权；实际交付以本次SHA的CI结果、SHA256SUMS与provenance为准。
+
+下面为1.0.4及以前的历史背景，旧版“只读/单次请求”说明已被上述1.0.5契约取代。
+
+---
+
 # SwapFix 适配版 · AbyssSwapFix
 
 **1.0.4 · 作者 Ty · 仅 RootHide · 运行验证版，尚未启用扩容。**

@@ -26,7 +26,7 @@ static NSDictionary *AbyssSwapFixFixture(NSString *state, NSString *request) {
     BOOL complete = [state isEqualToString:@"success"];
     NSDictionary *basic = @{@"ok":@YES,@"stage":@"basic",@"message":@"模拟器外部基础报告输入，不代表真机检测。",@"details":@{@"fixture":@YES}};
     NSDictionary *result = @{@"ok":@(complete),@"stage":complete ? @"probe.complete" : @"probe.fixture",@"message":@"模拟器外部报告输入：仅验证布局和状态解析，不代表真机内核读取。",@"details":@{@"fixture":@YES,@"kernelReadVerified":@(complete)}};
-    return @{@"schema":@1,@"version":@"1.0.4",@"serviceID":@"10000000-0000-4000-8000-000000000001",@"state":state,@"requestID":request ?: (id)NSNull.null,@"updatedAt":@1700000000,@"probeConsumed":@YES,@"message":@"读取报告已完成。尚未启用扩容。",@"basic":basic,@"probe":result};
+    return @{@"schema":@1,@"version":@"1.0.5",@"serviceID":@"10000000-0000-4000-8000-000000000001",@"state":state,@"requestID":request ?: (id)NSNull.null,@"updatedAt":@1700000000,@"probeConsumed":@YES,@"message":@"读取报告已完成。尚未启用扩容。",@"basic":basic,@"probe":result};
 }
 static void AbyssSwapFixScreenshot(UIWindow *window, NSString *suffix) {
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
@@ -270,6 +270,13 @@ static void AbyssSwapFixTestAncestorPolicy(void) {
     [self AbyssSwapFixLayoutRows]; AbyssSwapFixScreenshot(self.window,@"success-bottom");
     [self.panel.tableView setContentOffset:CGPointMake(0,-self.panel.tableView.adjustedContentInset.top) animated:NO]; [self.panel.tableView layoutIfNeeded];
     AbyssSwapFixScreenshot(self.window,@"success");
+    NSMutableDictionary *policy=[AbyssSwapFixFixture(@"success",request) mutableCopy];
+    policy[@"probe"]=@{@"ok":@YES,@"stage":@"policy.complete",@"message":@"配置回读完成，非扩容证明",@"details":@{@"kernelReadVerified":@YES,@"policyApplied":@YES,@"expansionEnabled":@NO}};
+    [self.panel AbyssSwapFixInjectStatusForTesting:policy activeRequestID:request];
+    AbyssSwapFixCheck([[self AbyssSwapFixStateTitle] containsString:@"非扩容"],@"策略回读不得显示容量生效");
+    NSString *validation=nil,*identifier=nil;
+    for(NSString *action in @[@"apply",@"restore"]) AbyssSwapFixCheck(AbyssSwapFixValidateRequest(@{@"schema":@1,@"action":action,@"requestID":request},&identifier,&validation),@"受限操作协议不可达");
+    AbyssSwapFixCheck(!AbyssSwapFixValidateRequest(@{@"schema":@1,@"action":@"apply",@"requestID":request,@"address":@0},&identifier,&validation),@"不得接受任意地址字段");
     [self AbyssSwapFixTestLocalDiagnostic];
 }
 - (void)AbyssSwapFixBeginConfirmation {
@@ -366,10 +373,32 @@ static void AbyssSwapFixTestAncestorPolicy(void) {
             AbyssSwapFixCheck(![[NSFileManager defaultManager] fileExistsAtPath:request],@"仅打开确认框就写入了请求");
             [self.panel dismissViewControllerAnimated:NO completion:^{
                 [self.panel.tableView setContentOffset:CGPointMake(0,-self.panel.tableView.adjustedContentInset.top) animated:NO];
-                [self.panel.tableView layoutIfNeeded]; [self AbyssSwapFixFinish];
+                [self.panel.tableView layoutIfNeeded]; [self AbyssSwapFixBeginPolicyConfirmation:3];
             }];
         } else if (++self.attempts<150) [self AbyssSwapFixAwaitAlert];
         else { AbyssSwapFixCheck(NO,@"确认框未在期限内显示"); [self AbyssSwapFixFinish]; }
+    });
+}
+- (void)AbyssSwapFixBeginPolicyConfirmation:(NSInteger)row {
+    // 上个确认框由测试取消；不执行其确认handler，不提交原语请求。
+    [self.panel setValue:@NO forKey:@"AbyssSwapFixConfirming"];
+    [self.panel AbyssSwapFixInjectStatusForTesting:nil activeRequestID:nil];
+    NSIndexPath *index=[NSIndexPath indexPathForRow:row inSection:2];
+    [self.panel.tableView scrollToRowAtIndexPath:index atScrollPosition:UITableViewScrollPositionTop animated:NO];[self.panel.tableView layoutIfNeeded];
+    [self.panel tableView:self.panel.tableView didSelectRowAtIndexPath:index];self.attempts=0;
+    [self AbyssSwapFixAwaitPolicyAlert:row];
+}
+- (void)AbyssSwapFixAwaitPolicyAlert:(NSInteger)row {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.1*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        UIViewController *presented=self.panel.presentedViewController;
+        if(presented.view.window && !presented.isBeingPresented) {
+            AbyssSwapFixCheck([presented isKindOfClass:UIAlertController.class],@"策略操作必须原生确认");
+            if([presented isKindOfClass:UIAlertController.class]) {UIAlertController *a=(id)presented;AbyssSwapFixCheck(a.actions.count==2 && [a.title containsString:(row==3?@"启用":@"恢复")],@"启用恢复确认不可区分");}
+            NSString *request=[AbyssSwapFixDirectoryPath() stringByAppendingPathComponent:@"request.json"];
+            AbyssSwapFixCheck(![[NSFileManager defaultManager] fileExistsAtPath:request],@"打开策略确认框不得发布请求");
+            [self.panel dismissViewControllerAnimated:NO completion:^{if(row==3)[self AbyssSwapFixBeginPolicyConfirmation:4];else [self AbyssSwapFixFinish];}];
+        }else if(++self.attempts<150)[self AbyssSwapFixAwaitPolicyAlert:row];
+        else {AbyssSwapFixCheck(NO,@"策略确认框超时");[self AbyssSwapFixFinish];}
     });
 }
 - (void)AbyssSwapFixFinish {

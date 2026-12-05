@@ -13,4 +13,6 @@ FOUNDATION_EXPORT NSDictionary *AbyssSwapFixCollectBasic(void);
 /// 返回统一的 JSON 安全字典：ok / message / stage / details。
 FOUNDATION_EXPORT NSDictionary *AbyssSwapFixProbe(NSString *libraryPath);
 
+FOUNDATION_EXPORT NSDictionary *AbyssSwapFixOperate(NSString *libraryPath, NSString *action);
+
 NS_ASSUME_NONNULL_END

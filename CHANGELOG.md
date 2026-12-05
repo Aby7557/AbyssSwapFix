@@ -1,5 +1,12 @@
 # 更新日志
 
+## 1.0.5 · 现有启动资源内的 App swap 策略
+
+- 新增明确确认后的真实受限策略apply及同boot原值恢复；仅写一个固定4字节字段，不写freezer/Jetsam、预算、reclaim、文件上限或启动容量布局。原值先保存在basebin下root0600事务日志，回读失败尝试恢复；不把策略应用称为容量生效。
+- 写前校验已分配segment/buffer资源及已启用freezer-swap前提；不满足则明确拒绝，不制造成功开关。初始化失败不重试；已成功会话复用原语并重新验证库、映像和系统身份。
+- 官方RootHide部署差异只允许结构定位的根ID padding及其页0摘要：逐页校验，精确还原后核完整官方SHA。未知local profile继续隔离；权限、单链接、FD/inode、大小与有界散列门控保留。
+- 增加远端生产策略失败注入、root日志、boot绑定和部署变换正反例回归；保留原有文件及UIKit自动验收。不自动安装、初始化、启用或发布Release；真机效果未测。
+
 ## 1.0.4 · 未知来源本地构建档案诊断
 
 - 新增独立内容档案：`provenance=unknown/user_supplied`、`staticReviewed=true`、`runtimeCompatibility=unverified`、`mode=nonPTE`；补录 IPA SHA256 `c524572487dd95be167eb84afe70821c5eed07c1eff25f3388f1ebce172100ab`、basebin SHA256 `934096fce588cb3143995a5436efae1aafefeabe978f51923e7b86963281b1a6`，来源链闭合但没有官方下载/构建证明，仍不认证来源。

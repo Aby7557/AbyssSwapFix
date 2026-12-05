@@ -1,17 +1,25 @@
-# AbyssSwapFix 1.0.0 实现接口
+# AbyssSwapFix 1.0.5 实现契约
 
-目标仅 RootHide / iPhone16,2 / 21D61 / 官方 3.0.13-30 basebin lib；显示名 SwapFix 适配版，作者 Ty，包名 com.abyss.swapfix。不是原作者版本升级，不复用其可执行文件。
+仅RootHide / iPhone16,2 / 21D61 / 内核UUID5301F8A1-054D-31CB-BC1E-FF61B6C3E6CA。用户明确确认apply才初始化原语并尝试策略写入；启动、打开设置、安装均不自动执行。
 
-## 本轮交付边界
-先交付可构建、带设置面板的「运行验证版」：默认不加载内核原语，用户点明确确认的“验证内核读取”后才请求 root 原语并读目标；不编入任何 kwrite / memorystatus优先级写入。验证成功只表示运行读取与身份匹配，不宣称已启用swap扩容。正式写入功能需依据这份真实运行验证结果另轮完成，面板必须直说“运行验证版，尚未启用扩容”。不制造外观可调实则无效的容量/保护开关。
+## 允许的实际功能
 
-## 文件分工与契约
-- Kernel/AbyssSwapFixKernel.h/.m: 仅静态profile与受控读取验证模块。
-  `NSDictionary *AbyssSwapFixCollectBasic(void);`
-  `NSDictionary *AbyssSwapFixProbe(NSString *libraryPath);`
-  Basic不dlopen、不初始化；Probe允许init但只调用kreadbuf，不解析或调用kwrite。所有输出JSON安全类型，不返回nil，`ok` NSNumber bool，`message`中文，`stage`字符串，`details`字典。
-- Daemon/AbyssSwapFixDaemon.m: 常驻root服务；只读basic；通过mobile可写request.json接收 `{schema:1, action:"probe", requestID:<UUID>}`；输出status.json。request/status存 `jbroot("/var/mobile/Library/Application Support/AbyssSwapFix")`。目录mobile0700、request由mobile0600，status root0644，所有输入用O_NOFOLLOW+fstat约束大小/类型/uid；原子状态写入以目录fd，拒绝symlink。服务本体真实uid/euid均0。处理请求ID避免重复初始化，同一进程只接受一次probe，后续报告要求重启服务。每2秒检查request；对app关闭不自动重试初始化。启动输出基础信息。不调用kwrite，不改变Jetsam，不自动probe。
-- Prefs/AbyssSwapFixPrefs.m: 唯一 UIKit 原生 UITableViewController 表格实现并支持动态字体；生产用 PSViewController 包装以满足 PreferenceLoader 父类检查，模拟器只隔离该私有框架包装。入口PreferenceLoader principal class AbyssSwapFixPrefsController；页面仅目标环境、说明、检测按钮、完整结果分享/复制、作者版本。检测按钮先alert说明“将申请内核读取原语，涉及进程映射初始化；不修改 swap/freezer 参数”，用户确认才原子写request；UI轮询status但绑定requestID防旧结果。用roothide.h jbroot对应路径。basic数据显示服务是否响应，不把仅库存在视为成功。图标默认齿轮生成。
-- parent: Theos Makefile/CI/build scripts/package metadata、repo/Actions、报告交付。
+`AbyssSwapFixOperate(path, action)`仅接受apply/restore；IPC仍精确3键schema/action/requestID，不接受地址、大小或任意值。唯一写点为已验证common中的memorystatus_swap_all_apps（静态VA0xfffffff02a5eeb48 + 已验证slide，4字节）。apply只允许原值0变1；restore仅接受同boot/UUID/slide的root原值日志。唯一写原语kwritebuf，其符号必须与已验证kreadbuf来自同一主库。所有读调用检查int状态。
 
-共享路径可分别静态inline实现，所有自有函数/类以AbyssSwapFix前缀。中文注释，Foundation JSON错误都检查。只使用roothide官方API，不glob选择jbroot，不system/命令拼接。不执行本地测试/语法/构建，远端CI进行实际构建验包。不要引入hook，不注入SpringBoard。
+apply必须先验证c_seg_bufsize/allocsize、segment总/内存limit、buffer VA长度、数组及buffer指针、文件上限和已开启的freezer-swap/freezer前提；还原当前预留可追踪文件范围，文件数不许超过该范围。写前重读这些稳定字段和目标原值。绝不提高文件上限或segment limit，不在线改变buffer步长，不调用freezer启停，不写Jetsam、预算或reclaim。预检是保守拒绝门控，不是可用容量承诺。
+
+## 事务与恢复
+
+原值日志`.AbyssSwapFix-policy.json`位于已验证的basebin root目录，root0600、单链接、O_NOFOLLOW、有界JSON；不放在mobile可写目录。先fsync prepared快照，再写入及回读，最后保存applied。任何写入/回读/最终日志失败均尝试回写原值并回读，保存restored/recovery_required。日志包含boot时间、UUID、slide、原值和资源预检；同boot未恢复日志不被新apply覆盖。另一个boot的日志不能用于restore。进程意外退出后用户可明确restore；不会启动时自动恢复或重放请求。恢复仅恢复策略值，不撤销已发生换页，也不清理冻结App。卸载不等于原值恢复，卸载前应明确恢复，重启后的状态由系统重新初始化。
+
+## 库与会话
+
+原有权限/单链接/32MiB上限/FD-inode前后核对保留。官方部署只归一化精确的section segname NUL后8字节根ID与CodeDirectory页0；逐页重新计算部署SHA256，再还原这两处后核完整官方摘要，其他字节必须完全相同。活跃根ID从官方jbroot路径解析；unknown local-profile继续在加载前隔离。每进程最多一次init尝试；成功后apply/restore复用会话，重新校验库、内核和gSystemInfo，失败不自动重试。
+
+## UI与证据
+
+保留原读取验证和JSON导出，新增原生独立确认的启用/恢复动作，未完成请求期间不发送另一请求，继续绑定UUID防旧成功。状态区分probe.complete与policy.complete；capacityExpanded/expansionEnabled始终false，policyApplied才表示受限配置回读通过。远端CI运行部署正反例、生产事务原语隔离回归、Theos双切片编译、严格验包和原有UIKit场景；不运行本地tests/语法/doctor/编译，不人工查图、不自动安装。版本1.0.5，无tag/Release授权。
+
+## 参考项目
+
+本轮git fetch确认weishifashao-cloud/swapfix-ios17 main仍为0dfa0ff57fe4de508c2a85fab7f78cc4c281a1d8，无更新，无LICENSE/COPYING。只参考既有思路，不复制其代码；未引入kread64忽错、候选猜地址、无回滚及配置容量冒充实测等行为。本实现不承诺4GB或无限后台，真机安装/原语/写入效果仍需用户明确操作后分层验证。

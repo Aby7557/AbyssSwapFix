@@ -90,7 +90,7 @@ def inspect(deb):
     for name,size in [('icon.png',29),('icon@2x.png',58),('icon@3x.png',87)]:
         data=files[PANEL+name]; need(data==(ROOT/'Prefs/Resources'/name).read_bytes(),'icon differs')
         need(data[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',data[16:24])==(size,size),'icon size mismatch')
-    binaries={}; forbidden=re.compile(rb'kwrite|kcall|memorystatus_control|MSHook|fishhook',re.I)
+    binaries={}; forbidden=re.compile(rb'kwrite(?!buf)|kcall|memorystatus_control|MSHook|fishhook',re.I)
     with tempfile.TemporaryDirectory() as tmp:
         for name,types in [(DAEMON,(2,)),(PANEL+'AbyssSwapFixPrefs',(6,8))]:
             data=files[name]; slices=macho(data,types); need(not forbidden.search(data),'forbidden write/hook symbol/string in '+name)
@@ -110,7 +110,7 @@ def inspect(deb):
                     need(all(ent.get(k)==v for k,v in wanted.items()),'daemon entitlements missing: '+arch)
                     entitlements[arch]=ent
             binaries[name]={'arm64_subtypes':slices,'sha256':hashlib.sha256(data).hexdigest(),'load_commands':loads,'symbols':symbols,'entitlements_by_arch':entitlements}
-    return {'schema':1,'passed':True,'package':actual,'paths':sorted(files),'binaries':binaries,'launchd':launch,'no_injection':True,'no_kernel_write_symbols':True,'installation_tested':False}
+    return {'schema':1,'passed':True,'package':actual,'paths':sorted(files),'binaries':binaries,'launchd':launch,'no_injection':True,'kernel_write_scope':'kwritebuf only, fixed 4-byte App-swap policy transaction; no arbitrary IPC address/value','installation_tested':False}
 
 def checksums(folder):
     files=sorted(p for p in folder.iterdir() if p.is_file() and p.name!='SHA256SUMS')

@@ -1,8 +1,8 @@
 Package: com.abyss.swapfix
 Name: SwapFix 适配版
-Version: 1.0.4
+Version: 1.0.5
 Architecture: iphoneos-arm64e
-Description: RootHide 运行验证版，仅手动验证内核读取，尚未启用 swap 扩容。
+Description: RootHide 本机受控 App swap 策略与原值恢复，不扩大启动预留，不保证容量扩展。
 Maintainer: Ty
 Author: Ty
 Section: Tweaks

@@ -49,6 +49,13 @@ jobs:
           mkdir -p diagnostics-build
           xcrun --sdk macosx clang -fobjc-arc -framework Foundation scripts/AbyssSwapFixFileDiagnosticsTests.m -o diagnostics-build/AbyssSwapFixFileDiagnosticsTests
           sudo diagnostics-build/AbyssSwapFixFileDiagnosticsTests
+      - name: 官方部署变换与受限策略事务回归（隔离原语）
+        run: |
+          set -euo pipefail
+          xcrun --sdk macosx clang -fobjc-arc -framework Foundation scripts/AbyssSwapFixDeploymentTests.m -o diagnostics-build/AbyssSwapFixDeploymentTests
+          diagnostics-build/AbyssSwapFixDeploymentTests
+          xcrun --sdk macosx clang -fobjc-arc -framework Foundation scripts/AbyssSwapFixPolicyTests.m -o diagnostics-build/AbyssSwapFixPolicyTests
+          sudo diagnostics-build/AbyssSwapFixPolicyTests
       - uses: actions/checkout@v4
         with:
           repository: roothide/theos

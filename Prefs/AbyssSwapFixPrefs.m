@@ -24,6 +24,7 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
 @property (nonatomic, strong) NSDictionary *AbyssSwapFixReadDiagnostic;
 @property (nonatomic, copy) NSString *AbyssSwapFixActiveRequestID;
 @property (nonatomic, copy) NSString *AbyssSwapFixDisplayState;
+@property (nonatomic, copy) NSString *AbyssSwapFixOperation;
 @property (nonatomic, copy) NSString *AbyssSwapFixDisplayMessage;
 @property (nonatomic, strong) NSDate *AbyssSwapFixPendingSince;
 @property (nonatomic) BOOL AbyssSwapFixVisible;
@@ -175,7 +176,7 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
         self.AbyssSwapFixDisplayMessage = report[@"message"];
         if ([state isEqualToString:@"success"]) {
             self.AbyssSwapFixDisplayMessage = [self.AbyssSwapFixDisplayMessage stringByAppendingString:
-                @" 这仅表示报告中的读取验证通过，不代表已启用扩容。磁盘报告仅用于展示。"];
+                @" 报告仅描述已完成步骤，不代表容量扩展或真机压力效果已实测。"];
         }
     }
     if ([self.AbyssSwapFixDisplayState isEqualToString:@"pending"] && self.AbyssSwapFixPendingSince &&
@@ -189,6 +190,7 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
 - (NSArray<NSArray<NSDictionary *> *> *)AbyssSwapFixRows {
     NSDictionary *titles = @{@"idle": @"尚未提交验证", @"pending": @"等待 / 正在验证", @"failure": @"未完成 / 验证失败", @"success": @"本次读取验证成功（报告）"};
     NSString *stateTitle = titles[self.AbyssSwapFixDisplayState ?: @"idle"] ?: @"状态未知";
+    if([self.AbyssSwapFixReport[@"probe"][@"stage"] isEqual:@"policy.complete"] && [self.AbyssSwapFixDisplayState isEqual:@"success"]) stateTitle=@"策略操作完成（非扩容证明）";
     NSDictionary *basicReport = [self.AbyssSwapFixReport[@"basic"] isKindOfClass:NSDictionary.class] ? self.AbyssSwapFixReport[@"basic"] : nil;
     NSString *basic = basicReport[@"message"] ?: @"尚无可用基础报告。";
     NSDictionary *probe = [self.AbyssSwapFixReport[@"probe"] isKindOfClass:NSDictionary.class] ? self.AbyssSwapFixReport[@"probe"] : nil;
@@ -209,15 +211,17 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
         return text.length > 1500 ? [[text substringToIndex:1500] stringByAppendingString:@"…（完整内容见 JSON）"] : text;
     };
     return @[
-        @[@{@"title": @"运行验证版，尚未启用扩容", @"detail": @"本版只采集基础信息，并在明确确认后验证内核读取。不写入 swap、freezer 或 Jetsam，不提供无效的容量开关。"},
+        @[@{@"title": @"现有资源内的 App swap 策略", @"detail": @"启用将先验证官方库、目标内核、已分配资源及子系统前提，再限定写入一个策略字段并回读。可恢复原值；不扩大启动预留、不增加文件数、不改freezer/Jetsam，不能保证4GB或无限后台。"},
           @{@"title": @"仅面向指定环境", @"detail": @"RootHide · iPhone16,2\niOS 构建 21D61\n3.0.13-30 basebin 内容档案；来源状态单独核验\n其他设备、系统或库版本不在本次适配范围。"}],
         @[@{@"title": stateTitle, @"detail": limited(self.AbyssSwapFixDisplayMessage ?: @"正在读取报告。")},
           @{@"title": @"基础报告与请求标识", @"detail": [NSString stringWithFormat:@"%@\n本次 UUID：%@\n磁盘报告仅展示，不作为授权。", limited(basic), request]},
           @{@"title": @"本地构建与运行身份", @"detail": profileSummary}],
         @[@{@"title": @"验证内核读取", @"detail": @"需再次明确确认。每个服务进程仅尝试一次；仅打开页面不会触发。", @"action": @"probe"},
           @{ @"title": @"复制诊断 JSON", @"detail": @"无服务报告也可导出本地诊断；不是 daemon 报告，不表示验证成功。", @"action": @"copy"},
-          @{ @"title": @"系统分享诊断 JSON", @"detail": @"本地诊断与服务报告（如有）分开标注。分享前请检查实际路径、身份及设备信息。", @"action": @"share"}],
-        @[@{@"title": @"SwapFix 适配版", @"detail": [NSString stringWithFormat:@"作者 Ty · 版本 %@\n这是独立适配的运行验证版，不是原作者版本升级。", version]}]
+          @{ @"title": @"系统分享诊断 JSON", @"detail": @"本地诊断与服务报告（如有）分开标注。分享前请检查实际路径、身份及设备信息。", @"action": @"share"},
+          @{@"title":@"启用 App swap 策略",@"detail":@"非容量滑条。严格预检后仅在当前预留范围内应用；缺前提直接拒绝，不强开freezer。",@"action":@"apply"},
+          @{@"title":@"恢复策略原值",@"detail":@"仅接受同boot、内核及slide绑定的root快照。不调用freezer关闭，不强制清理App。",@"action":@"restore"}],
+        @[@{@"title": @"SwapFix 适配版", @"detail": [NSString stringWithFormat:@"作者 Ty · 版本 %@\n这是独立适配的受控策略实现，不是原作者版本升级。", version]}]
     ];
 }
 
@@ -233,11 +237,12 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     (void)tableView;
     if (section == 1) return @"页面可见时每 2 秒被动读取；离开页面或进入后台即停止轮询。旧报告不代表本次检测成功。";
-    if (section == 2) return @"确认尝试后（即使未发布）本设置进程不再发送第二次请求。再次验证须手动重启服务及设置进程，并重新明确确认；不会自动执行重启。";
+    if (section == 2) return @"读取验证不自动重试。启用和恢复每次均需单独确认；请求待处理期间不能提交另一操作。原语初始化失败需手动重启服务；已成功会话复用原语但重新校验身份。";
     return nil;
 }
 - (BOOL)AbyssSwapFixActionEnabled:(NSString *)action {
     if ([action isEqualToString:@"probe"]) return !AbyssSwapFixSubmissionAttempted && !self.AbyssSwapFixActiveRequestID && !self.AbyssSwapFixConfirming;
+    if([@[@"apply",@"restore"] containsObject:action]) return !self.AbyssSwapFixConfirming && ![self.AbyssSwapFixDisplayState isEqual:@"pending"];
     return [@[@"copy", @"share"] containsObject:action];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -270,6 +275,7 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
     NSString *action = [self AbyssSwapFixRows][(NSUInteger)indexPath.section][(NSUInteger)indexPath.row][@"action"];
     if (!action || ![self AbyssSwapFixActionEnabled:action]) return;
     if ([action isEqualToString:@"probe"]) [self AbyssSwapFixConfirmProbe];
+    else if([@[@"apply",@"restore"] containsObject:action]) [self AbyssSwapFixConfirmPolicy:action];
     else [self AbyssSwapFixExportJSON:[action isEqualToString:@"share"] sourceIndexPath:indexPath];
 }
 
@@ -301,6 +307,17 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+- (void)AbyssSwapFixConfirmPolicy:(NSString *)operation {
+    if(![self AbyssSwapFixActionEnabled:operation] || self.presentedViewController)return;
+    self.AbyssSwapFixConfirming=YES;[self.tableView reloadData];
+    BOOL restore=[operation isEqual:@"restore"];
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:restore?@"确认恢复策略原值？":@"确认启用 App swap 策略？" message:restore?@"仅恢复本boot受控策略快照；无法撤销已经发生的换页。不会关闭freezer、清理App或修改Jetsam。":@"将加载已验证官方库并申请原语（初始化有映射副作用），读取目标内核和当前预留。仅在前提满足时，把一个App swap策略字段设为1，并保存root原值日志、回读与失败恢复。不会扩大启动容量或文件上限，不保证4GB可用；缺前提将明确拒绝。" preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf=self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a){(void)a;weakSelf.AbyssSwapFixConfirming=NO;[weakSelf.tableView reloadData];}]];
+    [alert addAction:[UIAlertAction actionWithTitle:restore?@"确认恢复":@"确认启用" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){(void)a;typeof(self) strong=weakSelf;if(!strong)return;strong.AbyssSwapFixConfirming=NO;strong.AbyssSwapFixOperation=operation;AbyssSwapFixSubmissionAttempted=NO;strong.AbyssSwapFixActiveRequestID=nil;[strong AbyssSwapFixSubmitConfirmedProbe];}]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)AbyssSwapFixSubmitConfirmedProbe {
     if (AbyssSwapFixSubmissionAttempted || self.AbyssSwapFixActiveRequestID) return;
     AbyssSwapFixSubmissionAttempted = YES;
@@ -312,6 +329,8 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
     self.AbyssSwapFixDisplayState = @"pending";
     self.AbyssSwapFixDisplayMessage = @"正在提交本次明确确认的请求；不会自动重发。";
     [self.tableView reloadData];
+    NSString *operation=self.AbyssSwapFixOperation ?: @"probe";
+    self.AbyssSwapFixOperation=nil;
     __weak typeof(self) weakSelf = self;
     dispatch_async(self.AbyssSwapFixIOQueue, ^{
         @autoreleasepool {
@@ -325,7 +344,7 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
                 int fd = AbyssSwapFixOpenDirectoryWithDiagnostics(YES, diagnostic, &error);
                 if (fd >= 0) {
                     diagnostic[@"operation"] = @"request.writeJSON";
-                    NSDictionary *request = @{@"schema": @1, @"action": @"probe", @"requestID": requestID};
+                    NSDictionary *request = @{@"schema": @1, @"action": operation, @"requestID": requestID};
                     ok = AbyssSwapFixWriteJSONWithDiagnostics(fd, "request.json", request, 0600, AbyssSwapFixRequestLimit, diagnostic, &error);
                     close(fd);
                 }

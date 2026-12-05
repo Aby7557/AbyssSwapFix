@@ -36,7 +36,7 @@ int main(int argc, char *argv[]) {
         NSDictionary *basic = AbyssSwapFixSafeResult(AbyssSwapFixCollectBasic());
         NSString *serviceID = NSUUID.UUID.UUIDString;
         __block NSDictionary *status = AbyssSwapFixStatus(serviceID, basic, @"idle", nil,
-            @"基础信息已采集。运行验证版，尚未启用扩容；等待面板明确确认。", nil, NO);
+            @"基础信息已采集。等待明确启用或恢复；不自动初始化或写入。", nil, NO);
         __block NSDictionary *lastRequest = nil;
         __block NSString *lastError = nil;
         __block BOOL initialScan = YES;
@@ -82,7 +82,7 @@ int main(int argc, char *argv[]) {
                     if (!valid) {
                         status = AbyssSwapFixStatus(serviceID, basic, @"failure", nil,
                             validationError ?: @"请求格式不合法。", nil, consumed);
-                    } else if (consumed) {
+                    } else if (consumed && [request[@"action"] isEqual:@"probe"]) {
                         status = AbyssSwapFixStatus(serviceID, basic, @"failure", requestID,
                             @"本服务进程已消耗唯一验证机会。再次验证需手动重启服务并重新确认。", nil, YES);
                     } else if (getuid() != 0 || geteuid() != 0) {
@@ -92,11 +92,11 @@ int main(int argc, char *argv[]) {
                         // 先消耗机会再调用；失败、异常或关闭面板均不会触发自动重试。
                         consumed = YES;
                         status = AbyssSwapFixStatus(serviceID, basic, @"pending", requestID,
-                            @"正在验证内核读取，可能涉及进程映射初始化；不修改 swap/freezer 参数。", nil, YES);
+                            @"正在执行用户确认的受限操作；先校验库、内核及资源，不改变freezer/Jetsam。", nil, YES);
                         if (AbyssSwapFixPublish(directoryFD, status)) {
                             NSDictionary *result = nil;
                             @try {
-                                result = AbyssSwapFixSafeResult(AbyssSwapFixProbe(AbyssSwapFixLibraryPath()));
+                                result = AbyssSwapFixSafeResult([request[@"action"] isEqual:@"probe"] ? AbyssSwapFixProbe(AbyssSwapFixLibraryPath()) : AbyssSwapFixOperate(AbyssSwapFixLibraryPath(),request[@"action"]));
                             } @catch (NSException *exception) {
                                 (void)exception;
                                 result = @{@"ok": @NO, @"stage": @"exception", @"message": @"检测模块异常，已停止且不会重试。", @"details": @{}};

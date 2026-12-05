@@ -2,7 +2,7 @@
 
 - 包名 `com.abyss.swapfix`；显示名“SwapFix 适配版”；作者 Ty。自有类/函数/文件使用 AbyssSwapFix 身份。
 - 仅 RootHide，不添加 rootless/rootful、Hook 或 SpringBoard 注入。主工具与面板都必须链接官方 libroothide，不能伪造 roothide.h 或硬编码随机 jbroot。
-- 运行验证版（当前 1.0.3）不含内核写入、Jetsam/swap/freezer 参数修改。禁止仅为了构建通过弱化禁止写入符号、路径、权限、launchd、UUID 或 UIKit 断言。
+- 1.0.5允许经完整身份与现有容量预检后的单一4字节 memorystatus_swap_all_apps 策略写入/原值恢复；唯一原语kwritebuf。禁止Jetsam/freezer/容量布局写入、kcall、任意地址或值IPC；必须保留root快照、boot绑定、回读、失败恢复与CI。不得只为过CI弱化路径、权限、launchd、UUID或UIKit断言。
 - 服务真实 UID/EUID 均为0；launchd 只能被动运行，不能安装时 probe、强制关闭设置、无限 KeepAlive 重试。安装始终由用户自行。
 - 新增公开文件必须排除原厂kernel、IPA、用户设备截图、真实诊断报告和凭据；只引用公开来源与必要证据摘要。
 - 不执行本地 tests/doctor/语法检查/编译。实际编译、测试、验包、模拟器 UI 全由 GitHub Actions 远端执行，失败读取本次 SHA 日志后做必要修复。

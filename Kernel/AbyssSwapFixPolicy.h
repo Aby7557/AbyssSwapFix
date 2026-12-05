@@ -1,5 +1,6 @@
 // 写能力只封装在固定4字节 App-swap 策略事务内；无地址/值输入接口，不修改容量布局和 freezer。
 #include <sys/time.h>
+#include <sys/file.h>
 typedef int (*AbyssSwapFixWriteFunction)(uint64_t,const void *,size_t);
 #if ABYSS_SWAPFIX_POLICY_TEST
 static AbyssSwapFixWriteFunction AbyssSwapFixPolicyTestWriter;
@@ -27,7 +28,7 @@ static NSDictionary *AbyssSwapFixJournalRead(int dir, BOOL *missing) {
     *missing=NO; int fd=openat(dir,".AbyssSwapFix-policy.json",O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
     if(fd<0){*missing=errno==ENOENT;return nil;}
     struct stat before,after;NSMutableData *data=nil;
-    if(fstat(fd,&before)==0 && S_ISREG(before.st_mode) && before.st_uid==0 && before.st_nlink==1 && (before.st_mode&0777)==0600 && before.st_size>0 && before.st_size<=16384) {
+    if(fstat(fd,&before)==0 && S_ISREG(before.st_mode) && before.st_uid==0 && before.st_nlink==1 && (before.st_mode&07777)==0600 && before.st_size>0 && before.st_size<=16384) {
         data=[NSMutableData dataWithLength:(NSUInteger)before.st_size]; size_t off=0;
         while(off<data.length){ssize_t n=pread(fd,(uint8_t *)data.mutableBytes+off,data.length-off,off);if(n<0&&errno==EINTR)continue;if(n<=0){data=nil;break;}off+=(size_t)n;}
         if(fstat(fd,&after)!=0 || !AbyssSwapFixSameFile(&before,&after))data=nil;
@@ -50,7 +51,8 @@ static BOOL AbyssSwapFixJournalWrite(int dir, NSDictionary *journal) {
 static BOOL AbyssSwapFixJournalValue(id value) {
     return [value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value)!=CFBooleanGetTypeID() && ([value isEqual:@0] || [value isEqual:@1]);
 }
-static NSDictionary *AbyssSwapFixPolicy(NSString *action, int dir, AbyssSwapFixReadFunction read, uint64_t slide, uint64_t low, uint64_t high, NSMutableDictionary *details) {
+static NSDictionary *AbyssSwapFixPolicyLocked(NSString *action, int dir, AbyssSwapFixReadFunction read, uint64_t slide, uint64_t low, uint64_t high, NSMutableDictionary *details) {
+    if(getuid()!=0 || geteuid()!=0)return AbyssSwapFixResult(NO,@"policy.privilege",@"策略操作必须保持真实及有效root身份，未写入。",details);
     (void)low;(void)high;
     details[@"expansionEnabled"]=@NO;details[@"capacityExpanded"]=@NO;details[@"policyApplied"]=@NO;
     details[@"scope"]=@"仅在现有启动预留内切换 App swap 策略；不增加文件数，不更改freezer/Jetsam/预算/reclaim，不保证新增可用容量。";
@@ -106,4 +108,15 @@ static NSDictionary *AbyssSwapFixPolicy(NSString *action, int dir, AbyssSwapFixR
     }
     details[@"policyApplied"]=@YES;
     return AbyssSwapFixResult(YES,@"policy.complete",@"App swap策略已写入并回读；保留原启动资源和文件上限。未证明容量扩展或后台效果，不能称4GB已可用。",details);
+}
+
+// 多个误启动服务也不能并行覆盖同一root原值日志；锁文件不包含授权值。
+static NSDictionary *AbyssSwapFixPolicy(NSString *action, int dir, AbyssSwapFixReadFunction read, uint64_t slide, uint64_t low, uint64_t high, NSMutableDictionary *details) {
+    int fd=openat(dir,".AbyssSwapFix-policy.lock",O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK,0600);
+    struct stat s;
+    if(fd<0)return AbyssSwapFixResult(NO,@"policy.lock",@"无法建立root事务互斥，未写入。",details);
+    BOOL safe=fstat(fd,&s)==0 && S_ISREG(s.st_mode) && s.st_uid==0 && s.st_nlink==1 && (s.st_mode&07777)==0600;
+    if(!safe || flock(fd,LOCK_EX|LOCK_NB)!=0){close(fd);return AbyssSwapFixResult(NO,@"policy.lock",@"事务锁不安全或另一个操作尚未结束，未写入。",details);}
+    @try {return AbyssSwapFixPolicyLocked(action,dir,read,slide,low,high,details);}
+    @finally {flock(fd,LOCK_UN);close(fd);}
 }

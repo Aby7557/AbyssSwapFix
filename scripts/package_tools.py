@@ -90,10 +90,13 @@ def inspect(deb):
     for name,size in [('icon.png',29),('icon@2x.png',58),('icon@3x.png',87)]:
         data=files[PANEL+name]; need(data==(ROOT/'Prefs/Resources'/name).read_bytes(),'icon differs')
         need(data[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',data[16:24])==(size,size),'icon size mismatch')
-    binaries={}; forbidden=re.compile(rb'kwrite(?!buf)|kcall|memorystatus_control|MSHook|fishhook',re.I)
+    binaries={}; forbidden=re.compile(rb'kwrite(?!buf(?:\x00|$|\s))|kcall|memorystatus_control|MSHook|fishhook',re.I)
     with tempfile.TemporaryDirectory() as tmp:
         for name,types in [(DAEMON,(2,)),(PANEL+'AbyssSwapFixPrefs',(6,8))]:
             data=files[name]; slices=macho(data,types); need(not forbidden.search(data),'forbidden write/hook symbol/string in '+name)
+            need(b'PolicyTestWriter' not in data, 'test primitive injection leaked into production')
+            if name==DAEMON: need(data.count(b'kwritebuf\0')==2, 'expected only the fixed writer name in each daemon slice')
+            else: need(b'kwrite' not in data.lower(), 'preference panel must never have kernel write primitives')
             path=Path(tmp)/Path(name).name; path.write_bytes(data)
             symbols=run('xcrun','nm','-a',str(path)).decode(errors='replace')
             need(not forbidden.search(symbols.encode()),'forbidden symbol table entry')

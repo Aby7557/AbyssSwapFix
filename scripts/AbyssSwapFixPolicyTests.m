@@ -56,6 +56,6 @@ int main(void) {@autoreleasepool {
     AbyssSwapFixFixtureWrites=0;AbyssSwapFixFixtureFailure=1;
     NSDictionary *failed=perform(@"apply");
     AbyssSwapFixCheckPolicy(![failed[@"ok"] boolValue] && [failed[@"details"][@"rollbackVerified"] boolValue] && AbyssSwapFixFixtureFlag==0 && AbyssSwapFixFixtureWrites==2,"partial write error must rollback and verify");
-    unlinkat(dir,".AbyssSwapFix-policy.json",0);close(dir);rmdir(path);
+    unlinkat(dir,".AbyssSwapFix-policy.json",0);unlinkat(dir,".AbyssSwapFix-policy.lock",0);close(dir);rmdir(path);
     puts("production policy: reserve/read failures, apply, durable journal, no overwrite, boot binding, restore, partial-write rollback passed");
 }}

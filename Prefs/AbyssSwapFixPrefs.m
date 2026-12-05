@@ -204,6 +204,7 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
             (primaryMatched ? @"主库候选匹配；完整四库档案未匹配或未完成" : @"档案内容不匹配或证据不完整");
         profileSummary = [NSString stringWithFormat:@"本地构建内容：%@\n来源：未知、未认证\n服务端运行身份：未验证\n初始化：未授权；libraryLoaded=false、initAttempted=false。", content];
     }
+    if([probeDetails[@"provenanceAccepted"] boolValue]) profileSummary=[NSString stringWithFormat:@"官方四库：完整官方摘要或严格部署还原通过\n本次初始化：%@；已加载：%@\n服务端PID1运行身份仍未单独验证。",[probeDetails[@"initializationAttempted"] boolValue]?@"已尝试":@"复用已验证会话",[probeDetails[@"libraryLoaded"] boolValue]?@"是":@"否"];
     NSString *request = self.AbyssSwapFixActiveRequestID ?: @"未提交";
     NSString *version = [[NSBundle bundleForClass:self.class] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     if (![version isKindOfClass:NSString.class] || !version.length) version = AbyssSwapFixVersion;

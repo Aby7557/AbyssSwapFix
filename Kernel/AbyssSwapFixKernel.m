@@ -844,6 +844,8 @@ static NSDictionary *AbyssSwapFixRun(NSString *libraryPath, NSString *action) {
         if (!AbyssSwapFixVerifyPinned(directoryFD, directory, &directoryIdentity, files, details, &error))
             return AbyssSwapFixResult(NO, AbyssSwapFixFileStage(details, @"probe.sha256"), error, details);
         details[@"libraryBuildStatus"] = @"reference_match";
+        details[@"provenanceAccepted"]=@YES;
+        details[@"initializationAuthorized"]=@YES;
         details[@"sha256"] = @{
             @"libjailbreak.dylib": [NSString stringWithUTF8String:files[0].hash],
             @"libchoma.dylib": [NSString stringWithUTF8String:files[1].hash],

@@ -26,7 +26,7 @@ static NSDictionary *AbyssSwapFixFixture(NSString *state, NSString *request) {
     BOOL complete = [state isEqualToString:@"success"];
     NSDictionary *basic = @{@"ok":@YES,@"stage":@"basic",@"message":@"模拟器外部基础报告输入，不代表真机检测。",@"details":@{@"fixture":@YES}};
     NSDictionary *result = @{@"ok":@(complete),@"stage":complete ? @"probe.complete" : @"probe.fixture",@"message":@"模拟器外部报告输入：仅验证布局和状态解析，不代表真机内核读取。",@"details":@{@"fixture":@YES,@"kernelReadVerified":@(complete)}};
-    return @{@"schema":@1,@"version":@"1.0.1",@"serviceID":@"10000000-0000-4000-8000-000000000001",@"state":state,@"requestID":request ?: (id)NSNull.null,@"updatedAt":@1700000000,@"probeConsumed":@YES,@"message":@"读取报告已完成。尚未启用扩容。",@"basic":basic,@"probe":result};
+    return @{@"schema":@1,@"version":@"1.0.2",@"serviceID":@"10000000-0000-4000-8000-000000000001",@"state":state,@"requestID":request ?: (id)NSNull.null,@"updatedAt":@1700000000,@"probeConsumed":@YES,@"message":@"读取报告已完成。尚未启用扩容。",@"basic":basic,@"probe":result};
 }
 static void AbyssSwapFixScreenshot(UIWindow *window, NSString *suffix) {
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
@@ -36,6 +36,79 @@ static void AbyssSwapFixScreenshot(UIWindow *window, NSString *suffix) {
     NSString *file = [AbyssSwapFixOutput stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@.png",AbyssSwapFixScenario,suffix]];
     AbyssSwapFixCheck([UIImagePNGRepresentation(image) writeToFile:file atomically:YES], @"截图写入失败");
 }
+static void AbyssSwapFixTestAncestorPolicy(void) {
+    // 纯策略夹具：模拟器不拥有该系统目录或 UID/GID 33，不能声称真机 FD 已通过。
+    NSString *exact = @"/private/var/containers/Bundle/Application";
+    struct stat fixture = {0};
+    fixture.st_uid = 33; fixture.st_gid = 33; fixture.st_mode = S_IFDIR | 0755;
+    AbyssSwapFixCheck(AbyssSwapFixIsSystemContainerAncestor(&fixture, NO, exact), @"确切容器祖先策略未接受33:33/0755");
+    AbyssSwapFixCheck(!AbyssSwapFixIsSystemContainerAncestor(&fixture, YES, exact), @"容器例外错误用于末级目录");
+    AbyssSwapFixCheck(!AbyssSwapFixIsSystemContainerAncestor(&fixture, NO, nil), @"无FD真实路径时仍授予例外");
+    for (NSString *wrong in @[@"/var/containers/Bundle/Application", @"/private/var/containers/Bundle",
+        @"/private/var/containers/Bundle/Application/child", @"/private/var/containers/Bundle/Application-other",
+        @"/private/var/containers/Bundle/Application/", @"/private/var/containers/Bundle/./Application",
+        @"/private/var/containers/Bundle/application", @"/tmp/Application"]) {
+        AbyssSwapFixCheck(!AbyssSwapFixIsSystemContainerAncestor(&fixture, NO, wrong), @"错误路径被当作确切系统祖先");
+    }
+    for (NSNumber *uid in @[@0, @501, @34]) {
+        fixture.st_uid = uid.unsignedIntValue;
+        AbyssSwapFixCheck(!AbyssSwapFixIsSystemContainerAncestor(&fixture, NO, exact), @"容器例外未限定UID33");
+    }
+    fixture.st_uid = 33;
+    for (NSNumber *gid in @[@0, @501, @34]) {
+        fixture.st_gid = gid.unsignedIntValue;
+        AbyssSwapFixCheck(!AbyssSwapFixIsSystemContainerAncestor(&fixture, NO, exact), @"容器例外未限定GID33");
+    }
+    fixture.st_gid = 33;
+    for (NSNumber *mode in @[@0700, @0750, @0754, @0775, @0757, @0777, @01755, @02755, @04755, @07755]) {
+        fixture.st_mode = S_IFDIR | mode.unsignedIntValue;
+        AbyssSwapFixCheck(!AbyssSwapFixIsSystemContainerAncestor(&fixture, NO, exact), @"容器例外接受非0755、组/其他可写或特殊位");
+    }
+    for (NSNumber *type in @[@(S_IFLNK), @(S_IFREG), @(S_IFIFO)]) {
+        fixture.st_mode = type.unsignedIntValue | 0755;
+        AbyssSwapFixCheck(!AbyssSwapFixIsSystemContainerAncestor(&fixture, NO, exact), @"容器例外接受链接或非目录类型");
+    }
+    fixture.st_mode = S_IFDIR | 0755;
+
+    // 真实 FD 流程仅使用自身临时目录；不创建系统路径，不 chmod/chown，不伪造 fstat。
+    char name[PATH_MAX];
+    snprintf(name, sizeof(name), "%s", [NSTemporaryDirectory() stringByAppendingPathComponent:@"AbyssSwapFix-ancestor-XXXXXX"].fileSystemRepresentation);
+    char *created = mkdtemp(name);
+    AbyssSwapFixCheck(created != NULL, @"无法创建真实FD目录夹具");
+    if (!created) return;
+    int fd = open(name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    AbyssSwapFixCheck(fd >= 0, @"无法打开真实目录FD");
+    if (fd >= 0) {
+        NSString *opened = AbyssSwapFixFDPath(fd, exact);
+        AbyssSwapFixCheck(opened != nil && ![opened isEqual:exact], @"FD真实路径被调用方fallback覆盖");
+        AbyssSwapFixCheck(!AbyssSwapFixIsSystemContainerAncestor(&fixture, NO, opened), @"临时目录FD冒充系统容器");
+        NSString *error = nil;
+        AbyssSwapFixCheck(AbyssSwapFixCheckDirectoryWithDiagnostics(fd, YES, exact, @"directory.checkFinal", nil, &error), @"现有mobile/0700末级规则回归");
+        AbyssSwapFixCheck(mkdirat(fd, "public", 0755) == 0, @"无法创建非0700末级夹具");
+        int publicFD = openat(fd, "public", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        AbyssSwapFixCheck(publicFD >= 0, @"无法打开非0700末级FD");
+        if (publicFD >= 0) {
+            NSMutableDictionary *diagnostic = NSMutableDictionary.dictionary;
+            AbyssSwapFixCheck(!AbyssSwapFixCheckDirectoryWithDiagnostics(publicFD, YES, exact, @"directory.checkFinal", diagnostic, &error), @"非0700末级未被拒绝");
+            AbyssSwapFixCheck([diagnostic[@"pathFailure"][@"path"] isEqual:AbyssSwapFixFDPath(publicFD, nil)], @"诊断使用了伪造fallback而非真实FD路径");
+            close(publicFD);
+        }
+        AbyssSwapFixCheck(symlinkat("public", fd, "link") == 0, @"无法创建真实符号链接夹具");
+        struct stat entry = {0};
+        AbyssSwapFixCheck(fstatat(fd, "link", &entry, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(entry.st_mode), @"真实链接元数据未保留链接类型");
+        int linkFD = openat(fd, "link", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        AbyssSwapFixCheck(linkFD < 0, @"O_NOFOLLOW错误跟随真实目录链接");
+        if (linkFD >= 0) close(linkFD);
+        unlinkat(fd, "link", 0); unlinkat(fd, "public", AT_REMOVEDIR);
+        close(fd);
+    }
+    rmdir(name);
+    NSMutableDictionary *invalid = NSMutableDictionary.dictionary;
+    NSString *error = nil;
+    AbyssSwapFixCheck(!AbyssSwapFixCheckDirectoryWithDiagnostics(-1, NO, exact, @"directory.checkAncestor", invalid, &error) &&
+        [invalid[@"pathFailure"][@"errno"] intValue] == EBADF, @"无效FD凭fallback获得兼容例外");
+}
+
 @interface AbyssSwapFixHarness : UIResponder <UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;
 @property(nonatomic,strong) AbyssSwapFixPrefsController *panel;
@@ -115,6 +188,7 @@ static void AbyssSwapFixScreenshot(UIWindow *window, NSString *suffix) {
     return cell.textLabel.text ?: @"";
 }
 - (void)AbyssSwapFixRun {
+    AbyssSwapFixTestAncestorPolicy();
     CGSize size=self.window.bounds.size;
     if ([AbyssSwapFixScenario isEqualToString:@"small"]) AbyssSwapFixCheck(size.width<=375 && size.height<=667,@"未运行最窄小屏模拟器");
     if ([AbyssSwapFixScenario isEqualToString:@"landscape"]) AbyssSwapFixCheck(size.width>size.height && size.height<=375,@"非小屏横屏");
@@ -267,7 +341,7 @@ static void AbyssSwapFixScreenshot(UIWindow *window, NSString *suffix) {
     });
 }
 - (void)AbyssSwapFixFinish {
-    NSDictionary *result=@{@"schema":@1,@"scenario":AbyssSwapFixScenario,@"passed":(AbyssSwapFixFailures.count==0 ? @YES : @NO),@"assertions":@(AbyssSwapFixAssertions),@"failures":AbyssSwapFixFailures,@"width":@(self.window.bounds.size.width),@"height":@(self.window.bounds.size.height),@"fontCategory":self.panel.traitCollection.preferredContentSizeCategory,@"states":@[@"idle",@"stale-success",@"pending",@"failure",@"success",@"local-diagnostic",@"local-share",@"confirmation"],@"isolation":@"RootHide路径和状态文件输入；生产面板、UITableView与原生确认框未替换"};
+    NSDictionary *result=@{@"schema":@1,@"scenario":AbyssSwapFixScenario,@"passed":(AbyssSwapFixFailures.count==0 ? @YES : @NO),@"assertions":@(AbyssSwapFixAssertions),@"failures":AbyssSwapFixFailures,@"width":@(self.window.bounds.size.width),@"height":@(self.window.bounds.size.height),@"fontCategory":self.panel.traitCollection.preferredContentSizeCategory,@"states":@[@"idle",@"stale-success",@"pending",@"failure",@"success",@"local-diagnostic",@"local-share",@"confirmation"],@"isolation":@"RootHide路径和状态文件输入；系统容器33:33/0755仅纯策略夹具，另测沙盒真实FD；生产面板、UITableView与原生确认框未替换"};
     NSError *error=nil;
     NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:&error];
     NSString *file=[AbyssSwapFixOutput stringByAppendingPathComponent:[AbyssSwapFixScenario stringByAppendingString:@".json"]];

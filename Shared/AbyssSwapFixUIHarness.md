@@ -20,7 +20,7 @@
 ```json
 {
   "schema": 1,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "serviceID": "11111111-1111-4111-8111-111111111111",
   "state": "success",
   "requestID": "22222222-2222-4222-8222-222222222222",
@@ -43,3 +43,5 @@ PreferenceLoader 兼容 selector：specifier/setSpecifier:（强引用）、pare
 success 还必须满足 probe.ok=true、probe.stage="probe.complete"、probe.details.kernelReadVerified 为真正的布尔 true；缺失、false、数字或字符串标志均不能视为成功。harness 含未完成阶段及未验证读取的负向断言。
 
 建议覆盖：小屏/横屏/辅助功能大字体/滚到底部，idle、pending、failure、匹配success、错UUID、历史success、错误JSON字段、确认与取消、复制完整JSON/系统分享，退出页面及后台停止轮询。未运行任何本地测试、语法检查或编译。
+
+1.0.2 的祖先目录回归在每个远端场景执行：纯策略夹具覆盖确切路径+33:33+0755 正例，以及错路径、无真实路径、错误 UID/GID、末级、符号链接/普通文件/FIFO、非0755、组/其他可写及特殊位负例。此处只调用生产策略函数，不伪造 `fstat` 或修改真实系统路径。另以自身临时目录执行真实 `F_GETPATH`/`fstat`/`openat(O_NOFOLLOW)`：fallback 不覆盖 FD 路径、mobile/0700 末级仍接受、非0700末级拒绝、真实符号链接无法被无跟随打开、无效FD不能借fallback放行；既有真实普通文件拒绝及诊断导出断言保留。模拟器无法证明设备上的 UID33 系统容器 FD 或整段 RootHide 路径已通过。

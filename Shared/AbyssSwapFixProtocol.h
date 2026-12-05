@@ -20,7 +20,7 @@
 #endif
 
 // 这里只定义固定路径与受限 JSON 协议；状态文件不是授权凭据。
-static NSString * const AbyssSwapFixVersion = @"1.0.1";
+static NSString * const AbyssSwapFixVersion = @"1.0.2";
 static const NSUInteger AbyssSwapFixRequestLimit = 4096;
 static const NSUInteger AbyssSwapFixStatusLimit = 262144;
 
@@ -133,16 +133,27 @@ static inline BOOL AbyssSwapFixDirectoryFailure(NSString **error, NSMutableDicti
         reason, path ?: @"未知", stage, failure[@"uid"], failure[@"gid"], failure[@"modeOctal"], code, failure[@"errnoMeaning"]]);
 }
 
+// 仅兼容已定位的系统容器祖先；openedPath 必须来自已打开 fd 的 F_GETPATH，
+// 不能传解析目标、逐段拼接路径或诊断 fallback。取不到真实路径时不授予例外。
+// 保留纯策略函数供隔离夹具覆盖 UID 33；模拟器不创建/改权系统容器目录。
+static inline BOOL AbyssSwapFixIsSystemContainerAncestor(const struct stat *st, BOOL final, NSString *openedPath) {
+    return !final && [openedPath isEqualToString:@"/private/var/containers/Bundle/Application"] &&
+        S_ISDIR(st->st_mode) && st->st_uid == 33 && st->st_gid == 33 &&
+        (st->st_mode & 07777) == 0755;
+}
+
 static inline BOOL AbyssSwapFixCheckDirectoryWithDiagnostics(int fd, BOOL final, NSString *fallback,
     NSString *stage, NSMutableDictionary *diagnostic, NSString **error) {
-    NSString *path = AbyssSwapFixFDPath(fd, fallback);
+    NSString *openedPath = AbyssSwapFixFDPath(fd, nil);
+    NSString *path = openedPath ?: fallback; // fallback 仅用于错误展示，绝不用于兼容判定。
     struct stat st;
     if (fstat(fd, &st) != 0) {
         int code = errno;
         return AbyssSwapFixDirectoryFailure(error, diagnostic, path, stage, NULL, code, @"检查目录失败。");
     }
-    if (!S_ISDIR(st.st_mode) || (st.st_uid != 0 && st.st_uid != AbyssSwapFixMobileUID()) ||
-        (st.st_mode & 0022) || (st.st_mode & 07000))
+    BOOL trustedOwner = st.st_uid == 0 || st.st_uid == AbyssSwapFixMobileUID() ||
+        AbyssSwapFixIsSystemContainerAncestor(&st, final, openedPath);
+    if (!S_ISDIR(st.st_mode) || !trustedOwner || (st.st_mode & 0022) || (st.st_mode & 07000))
         return AbyssSwapFixDirectoryFailure(error, diagnostic, path, stage, &st, 0, @"目录类型、所有者或权限不符合安全策略。");
     if (final && (st.st_uid != AbyssSwapFixMobileUID() || (st.st_mode & 0777) != 0700))
         return AbyssSwapFixDirectoryFailure(error, diagnostic, path, stage, &st, 0, @"通信目录必须为 mobile 所有且权限为 0700；未自动修复。");

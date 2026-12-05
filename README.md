@@ -1,6 +1,6 @@
 # SwapFix 适配版 · AbyssSwapFix
 
-**1.0.1 · 作者 Ty · 仅 RootHide · 运行验证版，尚未启用扩容。**
+**1.0.2 · 作者 Ty · 仅 RootHide · 运行验证版，尚未启用扩容。**
 
 本项目是独立重写的运行验证工程，不是原作者版本升级，不复用或分发原版可执行文件、内核镜像、IPA、用户报告或设备截图。
 
@@ -27,10 +27,10 @@
 
 ## 安装与使用
 
-1. 下载**本次 CI 已验包**的 `com.abyss.swapfix_1.0.1_iphoneos-arm64e-roothide.deb`，核对同批 `SHA256SUMS`、`provenance.json` 与 `verification.json`。
+1. 下载**本次 CI 已验包**的 `com.abyss.swapfix_1.0.2_iphoneos-arm64e-roothide.deb`，核对同批 `SHA256SUMS`、`provenance.json` 与 `verification.json`。
 2. 用户自行决定是否在匹配的 RootHide 环境安装。仓库和 CI 不连接设备、不自动安装。
 3. 本包不含安装/卸载维护脚本，不主动 `killall Preferences`，不在安装时申请原语。launchd 配置 `RunAtLoad=true`、`KeepAlive=false`，启动只做基础报告；服务未加载时需用户通过已确认的越狱服务管理方式加载或在下一次正常加载 launchd 项目时启动。不要把无报告误认为已检测成功。
-4. 打开设置面板先阅读“运行验证版，尚未启用扩容”。需要验证时，点击“验证内核读取”，再次阅读初始化风险并确认。仅打开页面/确认框不会发出请求。
+4. 升级到 1.0.2 后先关闭并重新打开设置，只打开面板、复制诊断 JSON；不要立刻点击“验证内核读取”。此版只修正已定位的首个祖先目录误拒绝，后续阶段是否仍有拒绝须以新诊断确认。若后续明确需要验证，再阅读初始化风险并确认。仅打开页面/确认框不会发出请求。
 5. 等待同 UUID 报告。失败、超时或旧报告不会自动重发。服务退出也不会由 KeepAlive 无限重启。若确需再次验证，用户须自行重启服务及设置进程并重新确认。
 6. 无服务报告也可点击“复制诊断 JSON”或“系统分享诊断 JSON”。导出明确标注 `local_diagnostic`，包含设置进程身份、实际解析目标、读取/发布阶段的路径失败证据，以及请求是否发布、结果是否未知。有效服务报告仅单列在 `serviceReport`；本地诊断不冒充 daemon 报告或检测成功。
 7. 目录安全错误不证明 daemon 未运行或初始化失败。先导出诊断，不要反复提交 UUID、修改系统目录权限或自行猜测随机 RootHide 路径。分享前检查诊断中的路径与设备信息，不将真实报告自动上传到本公开仓库。
@@ -38,6 +38,8 @@
 ### IPC 与权限
 
 通信逻辑目录为 `/var/mobile/Library/Application Support/AbyssSwapFix`，经 RootHide `jbroot()` 转换。末级目录由 daemon 创建，mobile 所有、0700；请求由 mobile 写入且0600，状态由 root 写入且0644。实现执行目录 fd、`O_NOFOLLOW`、文件类型、所有者、大小和权限校验，拒绝不可信符号链接与目录替换。状态文件仅供展示，不构成授权凭据。请求 schema 与状态类型定义见 `Shared/AbyssSwapFixProtocol.h`。
+
+1.0.2 只为已确认的系统祖先 `/private/var/containers/Bundle/Application` 增加精确例外：非末级、UID/GID=33/33、目录0755且无特殊位，且必须由已打开 FD 的 `F_GETPATH` 返回该路径。解析目标、调用者 fallback、路径别名、其他 UID 33 目录均不能获得例外；真实路径获取失败则拒绝例外。既有逐段 `openat`、inode 对照、符号链接信任边界与末级规则不变，也不执行 chmod/chown。首个失败点修正不代表整个 RootHide 链路可用；下一处如有拒绝仍须读取新诊断，不预先放宽。
 
 ## 构建与远端验收
 

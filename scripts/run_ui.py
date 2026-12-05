@@ -34,7 +34,7 @@ for scenario in scenarios:
     device=None
     try:
         orientation='UIInterfaceOrientationLandscapeLeft' if scenario=='landscape' else 'UIInterfaceOrientationPortrait'
-        info={'CFBundleExecutable':'AbyssSwapFixUI','CFBundleIdentifier':identifier,'CFBundleName':'SwapFix UI 验收','CFBundlePackageType':'APPL','CFBundleVersion':'1.0.1','CFBundleShortVersionString':'1.0.1','MinimumOSVersion':'16.0','LSRequiresIPhoneOS':True,'UIDeviceFamily':[1],'UILaunchScreen':{},'UIRequiresFullScreen':True,'UIInterfaceOrientation':orientation,'UISupportedInterfaceOrientations':[orientation]}
+        info={'CFBundleExecutable':'AbyssSwapFixUI','CFBundleIdentifier':identifier,'CFBundleName':'SwapFix UI 验收','CFBundlePackageType':'APPL','CFBundleVersion':'1.0.2','CFBundleShortVersionString':'1.0.2','MinimumOSVersion':'16.0','LSRequiresIPhoneOS':True,'UIDeviceFamily':[1],'UILaunchScreen':{},'UIRequiresFullScreen':True,'UIInterfaceOrientation':orientation,'UISupportedInterfaceOrientations':[orientation]}
         (app/'Info.plist').write_bytes(plistlib.dumps(info))
         run('codesign','--force','--sign','-',str(app))
         device=run('xcrun','simctl','create','AbyssSwapFix-'+scenario+'-'+uuid.uuid4().hex[:8],types[0]['identifier'],runtimes[0]['identifier'])

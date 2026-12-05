@@ -20,7 +20,7 @@
 #endif
 
 // 这里只定义固定路径与受限 JSON 协议；状态文件不是授权凭据。
-static NSString * const AbyssSwapFixVersion = @"1.0.0";
+static NSString * const AbyssSwapFixVersion = @"1.0.1";
 static const NSUInteger AbyssSwapFixRequestLimit = 4096;
 static const NSUInteger AbyssSwapFixStatusLimit = 262144;
 
@@ -49,12 +49,17 @@ static inline NSString *AbyssSwapFixLibraryPath(void) {
 }
 
 static inline BOOL AbyssSwapFixFail(NSString **error, NSString *message) {
+    int code = errno;
     if (error) *error = message;
+    errno = code;
     return NO;
 }
 
 static inline NSString *AbyssSwapFixPOSIXError(NSString *operation) {
-    return [NSString stringWithFormat:@"%@失败（errno %d）", operation, errno];
+    int code = errno;
+    NSString *message = [NSString stringWithFormat:@"%@失败（errno %d）", operation, code];
+    errno = code;
+    return message;
 }
 
 static inline BOOL AbyssSwapFixIsSchemaOne(id value) {
@@ -106,62 +111,125 @@ static inline BOOL AbyssSwapFixMakeMobileDirectory(int parentFD, const char *nam
         AbyssSwapFixFail(error, AbyssSwapFixPOSIXError(@"创建通信目录"));
 }
 
-static inline BOOL AbyssSwapFixCheckDirectory(int fd, BOOL final, NSString **error) {
+// 诊断只记录本次检查所得事实，不尝试修复系统目录或推断服务存活。
+static inline NSString *AbyssSwapFixFDPath(int fd, NSString *fallback) {
+    char path[PATH_MAX];
+    if (fd >= 0 && fcntl(fd, F_GETPATH, path) == 0) {
+        NSString *value = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:path length:strlen(path)];
+        if (value) return value;
+    }
+    return fallback;
+}
+
+static inline BOOL AbyssSwapFixDirectoryFailure(NSString **error, NSMutableDictionary *diagnostic,
+    NSString *path, NSString *stage, const struct stat *st, int code, NSString *reason) {
+    NSDictionary *failure = @{@"path": path ?: (id)NSNull.null, @"stage": stage,
+        @"uid": st ? @(st->st_uid) : (id)NSNull.null, @"gid": st ? @(st->st_gid) : (id)NSNull.null,
+        @"modeOctal": st ? [NSString stringWithFormat:@"%06o", (unsigned int)st->st_mode] : (id)NSNull.null,
+        @"errno": @(code), @"reason": reason,
+        @"errnoMeaning": code ? [NSString stringWithUTF8String:strerror(code)] : @"策略拒绝或一致性检查失败；非系统调用错误"};
+    if (diagnostic) diagnostic[@"pathFailure"] = failure;
+    return AbyssSwapFixFail(error, [NSString stringWithFormat:@"%@\n路径：%@\n阶段：%@；UID=%@ GID=%@ mode=%@；errno=%d（%@）",
+        reason, path ?: @"未知", stage, failure[@"uid"], failure[@"gid"], failure[@"modeOctal"], code, failure[@"errnoMeaning"]]);
+}
+
+static inline BOOL AbyssSwapFixCheckDirectoryWithDiagnostics(int fd, BOOL final, NSString *fallback,
+    NSString *stage, NSMutableDictionary *diagnostic, NSString **error) {
+    NSString *path = AbyssSwapFixFDPath(fd, fallback);
     struct stat st;
-    if (fstat(fd, &st) != 0) return AbyssSwapFixFail(error, AbyssSwapFixPOSIXError(@"检查目录"));
+    if (fstat(fd, &st) != 0) {
+        int code = errno;
+        return AbyssSwapFixDirectoryFailure(error, diagnostic, path, stage, NULL, code, @"检查目录失败。");
+    }
     if (!S_ISDIR(st.st_mode) || (st.st_uid != 0 && st.st_uid != AbyssSwapFixMobileUID()) ||
         (st.st_mode & 0022) || (st.st_mode & 07000))
-        return AbyssSwapFixFail(error, @"目录类型、所有者或权限不符合安全策略。");
+        return AbyssSwapFixDirectoryFailure(error, diagnostic, path, stage, &st, 0, @"目录类型、所有者或权限不符合安全策略。");
     if (final && (st.st_uid != AbyssSwapFixMobileUID() || (st.st_mode & 0777) != 0700))
-        return AbyssSwapFixFail(error, @"通信目录必须为 mobile 所有且权限为 0700；未自动修复。");
+        return AbyssSwapFixDirectoryFailure(error, diagnostic, path, stage, &st, 0, @"通信目录必须为 mobile 所有且权限为 0700；未自动修复。");
     return YES;
+}
+
+static inline BOOL AbyssSwapFixCheckDirectory(int fd, BOOL final, NSString **error) {
+    return AbyssSwapFixCheckDirectoryWithDiagnostics(fd, final, nil, @"directory.recheck", nil, error);
 }
 
 // 从 / 逐段 openat，绝不直接 open 用户可控制的完整路径。
 // 只允许 root 所有且不可由 mobile 改写的父目录中的 root 符号链接（如 /var）。
-// 到达 mobile 可写路径后，任何符号链接和 .. 都失败关闭。
-static inline int AbyssSwapFixOpenDirectory(BOOL create, NSString **error) {
+// 到达 mobile 可写路径后，任何符号链接和 .. 都失败关闭。诊断不改变此策略。
+static inline int AbyssSwapFixOpenDirectoryWithDiagnostics(BOOL create, NSMutableDictionary *diagnostic, NSString **error) {
     NSString *path = AbyssSwapFixDirectoryPath();
-    if (![path isAbsolutePath]) { AbyssSwapFixFail(error, @"官方路径解析未返回绝对路径。"); return -1; }
+    if (diagnostic) {
+        diagnostic[@"resolvedTargetPath"] = path ?: (id)NSNull.null;
+        diagnostic[@"pathFailure"] = NSNull.null;
+    }
+    if (![path isAbsolutePath]) {
+        AbyssSwapFixDirectoryFailure(error, diagnostic, path, @"path.resolve", NULL, 0, @"官方路径解析未返回绝对路径。"); return -1;
+    }
     NSMutableArray<NSString *> *parts = [path.pathComponents mutableCopy];
     if (parts.count && [parts[0] isEqualToString:@"/"]) [parts removeObjectAtIndex:0];
     int fd = open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) { AbyssSwapFixFail(error, AbyssSwapFixPOSIXError(@"打开根目录")); return -1; }
+    if (fd < 0) {
+        int code = errno;
+        AbyssSwapFixDirectoryFailure(error, diagnostic, @"/", @"directory.openRoot", NULL, code, @"打开根目录失败。"); return -1;
+    }
+    NSString *current = @"/";
     BOOL mobilePath = NO;
     NSUInteger links = 0;
     while (parts.count) {
         NSString *part = parts.firstObject;
         [parts removeObjectAtIndex:0];
         if ([part isEqualToString:@"."] || part.length == 0) continue;
+        current = AbyssSwapFixFDPath(fd, current);
+        NSString *entryPath = [current stringByAppendingPathComponent:part];
         if ([part isEqualToString:@".."] && mobilePath) {
-            AbyssSwapFixFail(error, @"拒绝越过 mobile 目录边界。"); close(fd); return -1;
+            AbyssSwapFixDirectoryFailure(error, diagnostic, entryPath, @"directory.boundary", NULL, 0, @"拒绝越过 mobile 目录边界。"); close(fd); return -1;
         }
+        if (!AbyssSwapFixCheckDirectoryWithDiagnostics(fd, NO, current, @"directory.checkParent", diagnostic, error)) { close(fd); return -1; }
         struct stat parentStat;
-        if (fstat(fd, &parentStat) != 0 || !AbyssSwapFixCheckDirectory(fd, NO, error)) { close(fd); return -1; }
+        if (fstat(fd, &parentStat) != 0) {
+            int code = errno;
+            AbyssSwapFixDirectoryFailure(error, diagnostic, current, @"directory.statParent", NULL, code, @"读取父目录身份失败。"); close(fd); return -1;
+        }
         BOOL final = parts.count == 0;
         struct stat entry;
         int sr = fstatat(fd, part.fileSystemRepresentation, &entry, AT_SYMLINK_NOFOLLOW);
         if (sr != 0 && errno == ENOENT && create &&
             (final || [part isEqualToString:@"Application Support"])) {
-            if (!AbyssSwapFixMakeMobileDirectory(fd, part.fileSystemRepresentation, error)) { close(fd); return -1; }
+            if (!AbyssSwapFixMakeMobileDirectory(fd, part.fileSystemRepresentation, error)) {
+                int code = errno;
+                NSString *reason = (error && *error) ? *error : @"创建通信目录失败。";
+                AbyssSwapFixDirectoryFailure(error, diagnostic, entryPath, @"directory.create", NULL, code, reason); close(fd); return -1;
+            }
             sr = fstatat(fd, part.fileSystemRepresentation, &entry, AT_SYMLINK_NOFOLLOW);
         }
-        if (sr != 0) { AbyssSwapFixFail(error, AbyssSwapFixPOSIXError(@"定位通信目录")); close(fd); return -1; }
+        if (sr != 0) {
+            int code = errno;
+            AbyssSwapFixDirectoryFailure(error, diagnostic, entryPath, @"directory.statEntry", NULL, code, @"定位通信目录失败。"); close(fd); return -1;
+        }
         if (S_ISLNK(entry.st_mode)) {
             if (mobilePath || parentStat.st_uid != 0 || entry.st_uid != 0 || final || ++links > 16) {
-                AbyssSwapFixFail(error, @"拒绝不可信目录符号链接。"); close(fd); return -1;
+                AbyssSwapFixDirectoryFailure(error, diagnostic, entryPath, @"directory.checkSymlink", &entry, 0, @"拒绝不可信目录符号链接。"); close(fd); return -1;
             }
             char target[PATH_MAX + 1];
             ssize_t count = readlinkat(fd, part.fileSystemRepresentation, target, PATH_MAX);
-            if (count <= 0 || count >= PATH_MAX) { AbyssSwapFixFail(error, @"目录链接目标无效。"); close(fd); return -1; }
+            if (count <= 0 || count >= PATH_MAX) {
+                int code = count < 0 ? errno : 0;
+                AbyssSwapFixDirectoryFailure(error, diagnostic, entryPath, @"directory.readlink", &entry, code, @"目录链接目标无效。"); close(fd); return -1;
+            }
             target[count] = '\0';
             NSString *link = [[NSString alloc] initWithBytes:target length:(NSUInteger)count encoding:NSUTF8StringEncoding];
-            if (!link) { AbyssSwapFixFail(error, @"目录链接编码无效。"); close(fd); return -1; }
+            if (!link) {
+                AbyssSwapFixDirectoryFailure(error, diagnostic, entryPath, @"directory.decodeLink", &entry, 0, @"目录链接编码无效。"); close(fd); return -1;
+            }
             NSMutableArray *expanded = [link.pathComponents mutableCopy];
             if (link.isAbsolutePath) {
                 close(fd);
                 fd = open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-                if (fd < 0) { AbyssSwapFixFail(error, AbyssSwapFixPOSIXError(@"重新打开根目录")); return -1; }
+                if (fd < 0) {
+                    int code = errno;
+                    AbyssSwapFixDirectoryFailure(error, diagnostic, @"/", @"directory.reopenRoot", NULL, code, @"重新打开根目录失败。"); return -1;
+                }
+                current = @"/";
                 if (expanded.count) [expanded removeObjectAtIndex:0];
             }
             [expanded addObjectsFromArray:parts];
@@ -169,28 +237,41 @@ static inline int AbyssSwapFixOpenDirectory(BOOL create, NSString **error) {
             continue;
         }
         int next = openat(fd, part.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        int openError = next < 0 ? errno : 0;
         close(fd);
         fd = next;
-        if (fd < 0) { AbyssSwapFixFail(error, AbyssSwapFixPOSIXError(@"打开通信目录")); return -1; }
-        if (!AbyssSwapFixCheckDirectory(fd, final, error)) { close(fd); return -1; }
+        if (fd < 0) {
+            AbyssSwapFixDirectoryFailure(error, diagnostic, entryPath, @"directory.openEntry", &entry, openError, @"打开通信目录失败（元数据来自此前 fstatat）。"); return -1;
+        }
+        current = AbyssSwapFixFDPath(fd, entryPath);
+        if (!AbyssSwapFixCheckDirectoryWithDiagnostics(fd, final, current, final ? @"directory.checkFinal" : @"directory.checkAncestor", diagnostic, error)) { close(fd); return -1; }
         struct stat opened;
-        if (fstat(fd, &opened) != 0 || opened.st_dev != entry.st_dev || opened.st_ino != entry.st_ino) {
-            AbyssSwapFixFail(error, @"目录在检查期间被替换。"); close(fd); return -1;
+        if (fstat(fd, &opened) != 0) {
+            int code = errno;
+            AbyssSwapFixDirectoryFailure(error, diagnostic, current, @"directory.statOpened", NULL, code, @"读取已打开目录身份失败。"); close(fd); return -1;
+        }
+        if (opened.st_dev != entry.st_dev || opened.st_ino != entry.st_ino) {
+            AbyssSwapFixDirectoryFailure(error, diagnostic, current, @"directory.compareInode", &opened, 0, @"目录在检查期间被替换。"); close(fd); return -1;
         }
         if (opened.st_uid == AbyssSwapFixMobileUID()) mobilePath = YES;
     }
-    if (!AbyssSwapFixCheckDirectory(fd, YES, error)) { close(fd); return -1; }
+    if (!AbyssSwapFixCheckDirectoryWithDiagnostics(fd, YES, current, @"directory.checkFinal", diagnostic, error)) { close(fd); return -1; }
+    if (diagnostic) diagnostic[@"openedDirectoryPath"] = AbyssSwapFixFDPath(fd, current);
     return fd;
 }
 
-static inline NSDictionary *AbyssSwapFixReadJSON(int directoryFD, const char *name,
+static inline int AbyssSwapFixOpenDirectory(BOOL create, NSString **error) {
+    return AbyssSwapFixOpenDirectoryWithDiagnostics(create, nil, error);
+}
+
+static inline NSDictionary *AbyssSwapFixReadJSONWithDiagnostics(int directoryFD, const char *name,
                                                 uid_t owner, mode_t mode, NSUInteger limit,
-                                                BOOL *missing, NSString **error) {
+                                                BOOL *missing, NSMutableDictionary *diagnostic, NSString **error) {
     if (missing) *missing = NO;
-    if ((strcmp(name, "request.json") != 0 && strcmp(name, "status.json") != 0) ||
-        !AbyssSwapFixCheckDirectory(directoryFD, YES, error)) {
+    if (strcmp(name, "request.json") != 0 && strcmp(name, "status.json") != 0) {
         AbyssSwapFixFail(error, @"不允许的通信读取目标。"); return nil;
     }
+    if (!AbyssSwapFixCheckDirectoryWithDiagnostics(directoryFD, YES, nil, @"read.recheckDirectory", diagnostic, error)) return nil;
     int fd = openat(directoryFD, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
         if (errno == ENOENT) { if (missing) *missing = YES; return nil; }
@@ -227,11 +308,16 @@ static inline NSDictionary *AbyssSwapFixReadJSON(int directoryFD, const char *na
     return object;
 }
 
-static inline BOOL AbyssSwapFixWriteJSON(int directoryFD, const char *name, NSDictionary *object,
-                                       mode_t mode, NSUInteger limit, NSString **error) {
-    if ((strcmp(name, "status.json") != 0 && strcmp(name, "request.json") != 0) ||
-        !AbyssSwapFixCheckDirectory(directoryFD, YES, error))
+static inline NSDictionary *AbyssSwapFixReadJSON(int directoryFD, const char *name,
+    uid_t owner, mode_t mode, NSUInteger limit, BOOL *missing, NSString **error) {
+    return AbyssSwapFixReadJSONWithDiagnostics(directoryFD, name, owner, mode, limit, missing, nil, error);
+}
+
+static inline BOOL AbyssSwapFixWriteJSONWithDiagnostics(int directoryFD, const char *name, NSDictionary *object,
+                                       mode_t mode, NSUInteger limit, NSMutableDictionary *diagnostic, NSString **error) {
+    if (strcmp(name, "status.json") != 0 && strcmp(name, "request.json") != 0)
         return AbyssSwapFixFail(error, @"不允许的通信写入目标。");
+    if (!AbyssSwapFixCheckDirectoryWithDiagnostics(directoryFD, YES, nil, @"write.recheckDirectory", diagnostic, error)) return NO;
     struct stat destination;
     int destinationResult = fstatat(directoryFD, name, &destination, AT_SYMLINK_NOFOLLOW);
     if ((destinationResult != 0 && errno != ENOENT) ||
@@ -269,6 +355,11 @@ static inline BOOL AbyssSwapFixWriteJSON(int directoryFD, const char *name, NSDi
     // rename 已完成即视为提交，避免目录 fsync 不受支持时误引导重复请求。
     (void)fsync(directoryFD);
     return YES;
+}
+
+static inline BOOL AbyssSwapFixWriteJSON(int directoryFD, const char *name, NSDictionary *object,
+    mode_t mode, NSUInteger limit, NSString **error) {
+    return AbyssSwapFixWriteJSONWithDiagnostics(directoryFD, name, object, mode, limit, nil, error);
 }
 
 static inline BOOL AbyssSwapFixValidateResult(id value) {

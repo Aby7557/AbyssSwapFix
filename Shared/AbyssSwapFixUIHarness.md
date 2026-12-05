@@ -8,17 +8,19 @@
 - (void)AbyssSwapFixInjectStatusForTesting:(NSDictionary *)status
                        activeRequestID:(NSString *)requestID;
 - (void)AbyssSwapFixInjectReadErrorForTesting:(NSString *)message;
+- (void)AbyssSwapFixInjectSubmissionFailureForTesting:(NSDictionary *)diagnostic requestID:(NSString *)requestID;
+- (NSDictionary *)AbyssSwapFixExportObject;
 - (NSDictionary *)AbyssSwapFixPresentationForTesting;
 ```
 
-注入会停止磁盘轮询，直接调用生产状态解析与 table 数据源。`nil` status 表示没有报告；`nil` activeRequestID 表示本页面未显式提交，注入 success 也必须呈现 idle/历史报告。读取错误应为 failure。返回快照含 state/message/activeRequestID/canRequest/report。
+注入会停止磁盘轮询，直接调用生产状态解析与 table 数据源。`nil` status 表示没有报告；`nil` activeRequestID 表示本页面未显式提交，注入 success 也必须呈现 idle/历史报告。读取错误应为 failure。返回快照含 state/message/activeRequestID/canRequest/canCopy/canShare/report。状态注入有 UUID 时显式模拟 published；无 UUID 时模拟 notAttempted。提交失败注入显式模拟 notPublished。它们仅为外部输入夹具，生产代码仅以真实原子写入结果确认发布。
 
 完整合法样例（JSON 转 NSDictionary；schema 是数字、ok/probeConsumed 是布尔）：
 
 ```json
 {
   "schema": 1,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "serviceID": "11111111-1111-4111-8111-111111111111",
   "state": "success",
   "requestID": "22222222-2222-4222-8222-222222222222",

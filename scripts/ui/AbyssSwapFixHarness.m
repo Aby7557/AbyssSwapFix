@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#include <stdlib.h>
 #import "../../Prefs/AbyssSwapFixPrefs.h"
 #import "../../Shared/AbyssSwapFixProtocol.h"
 
@@ -25,7 +26,7 @@ static NSDictionary *AbyssSwapFixFixture(NSString *state, NSString *request) {
     BOOL complete = [state isEqualToString:@"success"];
     NSDictionary *basic = @{@"ok":@YES,@"stage":@"basic",@"message":@"模拟器外部基础报告输入，不代表真机检测。",@"details":@{@"fixture":@YES}};
     NSDictionary *result = @{@"ok":@(complete),@"stage":complete ? @"probe.complete" : @"probe.fixture",@"message":@"模拟器外部报告输入：仅验证布局和状态解析，不代表真机内核读取。",@"details":@{@"fixture":@YES,@"kernelReadVerified":@(complete)}};
-    return @{@"schema":@1,@"version":@"1.0.0",@"serviceID":@"10000000-0000-4000-8000-000000000001",@"state":state,@"requestID":request ?: (id)NSNull.null,@"updatedAt":@1700000000,@"probeConsumed":@YES,@"message":@"读取报告已完成。尚未启用扩容。",@"basic":basic,@"probe":result};
+    return @{@"schema":@1,@"version":@"1.0.1",@"serviceID":@"10000000-0000-4000-8000-000000000001",@"state":state,@"requestID":request ?: (id)NSNull.null,@"updatedAt":@1700000000,@"probeConsumed":@YES,@"message":@"读取报告已完成。尚未启用扩容。",@"basic":basic,@"probe":result};
 }
 static void AbyssSwapFixScreenshot(UIWindow *window, NSString *suffix) {
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
@@ -119,6 +120,14 @@ static void AbyssSwapFixScreenshot(UIWindow *window, NSString *suffix) {
     if ([AbyssSwapFixScenario isEqualToString:@"landscape"]) AbyssSwapFixCheck(size.width>size.height && size.height<=375,@"非小屏横屏");
     NSString *request=@"20000000-0000-4000-8000-000000000002";
     NSString *old=@"30000000-0000-4000-8000-000000000003";
+    NSDictionary *emptyExport = [self.panel AbyssSwapFixExportObject];
+    NSDictionary *emptyPresentation = [self.panel AbyssSwapFixPresentationForTesting];
+    AbyssSwapFixCheck([emptyPresentation[@"canCopy"] boolValue] && [emptyPresentation[@"canShare"] boolValue], @"无服务报告时诊断导出被禁用");
+    AbyssSwapFixCheck([emptyExport[@"kind"] isEqual:@"local_diagnostic"] && emptyExport[@"serviceReport"] == NSNull.null, @"本地诊断冒充服务报告");
+    AbyssSwapFixCheck([emptyExport[@"local"][@"resolvedTargetPath"] isEqual:AbyssSwapFixDirectoryPath()] &&
+        [emptyExport[@"local"][@"identity"][@"uid"] unsignedIntValue] == getuid(), @"本地解析路径/实际身份遗漏");
+    AbyssSwapFixCheck([emptyExport[@"local"][@"request"][@"writeState"] isEqual:@"notAttempted"] &&
+        emptyExport[@"local"][@"request"][@"writeSucceeded"] == NSNull.null, @"尚未尝试被误报成写入成功或失败");
     [self AbyssSwapFixLayoutRows];
     AbyssSwapFixScreenshot(self.window,@"idle-bottom");
     [self.panel.tableView setContentOffset:CGPointMake(0,-self.panel.tableView.adjustedContentInset.top) animated:NO];
@@ -137,6 +146,8 @@ static void AbyssSwapFixScreenshot(UIWindow *window, NSString *suffix) {
     [self AbyssSwapFixLayoutRows]; AbyssSwapFixScreenshot(self.window,@"pending-bottom");
     [self.panel AbyssSwapFixInjectReadErrorForTesting:@"模拟器注入：服务报告读取失败，不自动重发。"];
     AbyssSwapFixCheck([[self AbyssSwapFixStateTitle] containsString:@"失败"],@"读取错误未进入失败态");
+    NSDictionary *unknown = [self.panel AbyssSwapFixExportObject][@"local"][@"request"];
+    AbyssSwapFixCheck([unknown[@"writeSucceeded"] isEqual:@YES] && [unknown[@"result"] isEqual:@"unknown"], @"发布成功但读取失败应明确结果未知");
     [self AbyssSwapFixLayoutRows]; AbyssSwapFixScreenshot(self.window,@"failure-bottom");
     NSMutableDictionary *incomplete = [AbyssSwapFixFixture(@"success",request) mutableCopy];
     NSMutableDictionary *incompleteProbe = [incomplete[@"probe"] mutableCopy];
@@ -153,11 +164,86 @@ static void AbyssSwapFixScreenshot(UIWindow *window, NSString *suffix) {
     [self AbyssSwapFixLayoutRows]; AbyssSwapFixScreenshot(self.window,@"success-bottom");
     [self.panel.tableView setContentOffset:CGPointMake(0,-self.panel.tableView.adjustedContentInset.top) animated:NO]; [self.panel.tableView layoutIfNeeded];
     AbyssSwapFixScreenshot(self.window,@"success");
+    [self AbyssSwapFixTestLocalDiagnostic];
+}
+- (void)AbyssSwapFixBeginConfirmation {
     [self.panel AbyssSwapFixInjectStatusForTesting:nil activeRequestID:nil];
     NSIndexPath *probe=[NSIndexPath indexPathForRow:0 inSection:2];
     [self.panel.tableView scrollToRowAtIndexPath:probe atScrollPosition:UITableViewScrollPositionTop animated:NO]; [self.panel.tableView layoutIfNeeded];
     [self.panel tableView:self.panel.tableView didSelectRowAtIndexPath:probe];
     [self AbyssSwapFixAwaitAlert];
+}
+- (void)AbyssSwapFixTestLocalDiagnostic {
+    // 仅CI自身沙盒中的普通临时文件用于触发类型拒绝；不改系统目录权限。
+    NSString *temporary = [NSTemporaryDirectory() stringByAppendingPathComponent:@"AbyssSwapFix-diagnostic-XXXXXX"];
+    char name[PATH_MAX];
+    snprintf(name, sizeof(name), "%s", temporary.fileSystemRepresentation);
+    int fd = mkstemp(name);
+    AbyssSwapFixCheck(fd >= 0, @"无法创建目录类型诊断夹具");
+    NSMutableDictionary *diagnostic = [@{@"fixture": @YES, @"operation": @"request.openDirectory",
+        @"resolvedTargetPath": AbyssSwapFixDirectoryPath()} mutableCopy];
+    NSString *error = nil;
+    struct stat st = {0};
+    if (fd >= 0) {
+        AbyssSwapFixCheck(fstat(fd, &st) == 0, @"无法读取夹具身份");
+        AbyssSwapFixCheck(!AbyssSwapFixCheckDirectoryWithDiagnostics(fd, NO, nil, @"directory.checkAncestor", diagnostic, &error), @"普通文件未被目录策略拒绝");
+        NSDictionary *failure = diagnostic[@"pathFailure"];
+        AbyssSwapFixCheck([failure[@"path"] isEqual:AbyssSwapFixFDPath(fd, nil)], @"错误未包含实际打开路径");
+        AbyssSwapFixCheck([failure[@"uid"] unsignedIntValue] == st.st_uid && [failure[@"gid"] unsignedIntValue] == st.st_gid &&
+            [failure[@"modeOctal"] isEqual:[NSString stringWithFormat:@"%06o",(unsigned int)st.st_mode]], @"错误身份/八进制权限与真实stat不一致");
+        AbyssSwapFixCheck([failure[@"errno"] isEqual:@0] && [failure[@"stage"] isEqual:@"directory.checkAncestor"], @"策略拒绝伪造errno或丢失阶段");
+        close(fd); unlink(name);
+    }
+    diagnostic[@"error"] = error ?: @"CI夹具创建失败";
+    diagnostic[@"writeSucceeded"] = @NO;
+    [self.panel AbyssSwapFixInjectSubmissionFailureForTesting:diagnostic requestID:@"40000000-0000-4000-8000-000000000004"];
+    NSDictionary *presentation = [self.panel AbyssSwapFixPresentationForTesting];
+    NSDictionary *export = [self.panel AbyssSwapFixExportObject];
+    AbyssSwapFixCheck(![presentation[@"canRequest"] boolValue] && [presentation[@"canCopy"] boolValue] && [presentation[@"canShare"] boolValue], @"发布失败后应禁止重发但允许导出");
+    AbyssSwapFixCheck([presentation[@"message"] containsString:@"未发布"] && ![presentation[@"message"] containsString:@"已提交"], @"未发布的UUID被误报为已提交");
+    AbyssSwapFixCheck([export[@"local"][@"request"][@"writeSucceeded"] isEqual:@NO] &&
+        [export[@"local"][@"request"][@"result"] isEqual:@"unknown"] && export[@"serviceReport"] == NSNull.null, @"本地失败导出状态不准确");
+    AbyssSwapFixCheck([export[@"local"][@"submission"][@"pathFailure"] isEqual:diagnostic[@"pathFailure"]], @"导出丢失路径失败证据");
+    AbyssSwapFixCheck([NSJSONSerialization isValidJSONObject:export], @"本地诊断不可编码为JSON");
+    [self AbyssSwapFixLayoutRows]; AbyssSwapFixScreenshot(self.window,@"local-diagnostic-bottom");
+    [self.panel.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1] atScrollPosition:UITableViewScrollPositionTop animated:NO];
+    [self.panel.tableView layoutIfNeeded]; AbyssSwapFixScreenshot(self.window,@"local-diagnostic");
+    [self.panel tableView:self.panel.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:2]];
+    self.attempts=0;
+    [self AbyssSwapFixAwaitCopy];
+}
+- (void)AbyssSwapFixAwaitCopy {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.1*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        UIViewController *presented=self.panel.presentedViewController;
+        if (presented.view.window && !presented.isBeingPresented) {
+            AbyssSwapFixCheck([presented isKindOfClass:UIAlertController.class], @"复制诊断未完成反馈");
+            NSData *data=[UIPasteboard.generalPasteboard.string dataUsingEncoding:NSUTF8StringEncoding];
+            NSDictionary *copied=data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+            AbyssSwapFixCheck([copied[@"kind"] isEqual:@"local_diagnostic"] && copied[@"serviceReport"]==NSNull.null &&
+                [copied[@"local"][@"request"][@"writeSucceeded"] isEqual:@NO], @"复制动作没有导出准确的本地失败诊断");
+            [self.panel dismissViewControllerAnimated:NO completion:^{
+                NSIndexPath *share=[NSIndexPath indexPathForRow:2 inSection:2];
+                [self.panel.tableView scrollToRowAtIndexPath:share atScrollPosition:UITableViewScrollPositionTop animated:NO];
+                [self.panel.tableView layoutIfNeeded];
+                [self.panel tableView:self.panel.tableView didSelectRowAtIndexPath:share];
+                self.attempts=0; [self AbyssSwapFixAwaitShare];
+            }];
+        } else if (++self.attempts<100) [self AbyssSwapFixAwaitCopy];
+        else { AbyssSwapFixCheck(NO,@"复制诊断未在期限内完成"); [self AbyssSwapFixFinish]; }
+    });
+}
+- (void)AbyssSwapFixAwaitShare {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.1*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        UIViewController *presented=self.panel.presentedViewController;
+        if (presented.view.window && !presented.isBeingPresented) {
+            AbyssSwapFixCheck([presented isKindOfClass:UIActivityViewController.class], @"无报告时无法打开原生分享");
+            AbyssSwapFixScreenshot(self.window,@"local-share");
+            [self.panel dismissViewControllerAnimated:NO completion:^{
+                self.attempts=0; [self AbyssSwapFixBeginConfirmation];
+            }];
+        } else if (++self.attempts<100) [self AbyssSwapFixAwaitShare];
+        else { AbyssSwapFixCheck(NO,@"分享诊断未在期限内打开"); [self AbyssSwapFixFinish]; }
+    });
 }
 - (void)AbyssSwapFixAwaitAlert {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.1*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
@@ -181,7 +267,7 @@ static void AbyssSwapFixScreenshot(UIWindow *window, NSString *suffix) {
     });
 }
 - (void)AbyssSwapFixFinish {
-    NSDictionary *result=@{@"schema":@1,@"scenario":AbyssSwapFixScenario,@"passed":(AbyssSwapFixFailures.count==0 ? @YES : @NO),@"assertions":@(AbyssSwapFixAssertions),@"failures":AbyssSwapFixFailures,@"width":@(self.window.bounds.size.width),@"height":@(self.window.bounds.size.height),@"fontCategory":self.panel.traitCollection.preferredContentSizeCategory,@"states":@[@"idle",@"stale-success",@"pending",@"failure",@"success",@"confirmation"],@"isolation":@"RootHide路径和状态文件输入；生产面板、UITableView与原生确认框未替换"};
+    NSDictionary *result=@{@"schema":@1,@"scenario":AbyssSwapFixScenario,@"passed":(AbyssSwapFixFailures.count==0 ? @YES : @NO),@"assertions":@(AbyssSwapFixAssertions),@"failures":AbyssSwapFixFailures,@"width":@(self.window.bounds.size.width),@"height":@(self.window.bounds.size.height),@"fontCategory":self.panel.traitCollection.preferredContentSizeCategory,@"states":@[@"idle",@"stale-success",@"pending",@"failure",@"success",@"local-diagnostic",@"local-share",@"confirmation"],@"isolation":@"RootHide路径和状态文件输入；生产面板、UITableView与原生确认框未替换"};
     NSError *error=nil;
     NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:&error];
     NSString *file=[AbyssSwapFixOutput stringByAppendingPathComponent:[AbyssSwapFixScenario stringByAppendingString:@".json"]];

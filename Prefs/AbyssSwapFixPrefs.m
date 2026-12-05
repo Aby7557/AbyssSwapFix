@@ -5,11 +5,23 @@
 // 只记录当前设置进程内的显式操作；绝不从磁盘 status 推导授权或自动发请求。
 static NSString *AbyssSwapFixSubmittedRequestID;
 static BOOL AbyssSwapFixSubmissionAttempted = NO;
+// UUID 生成不等于发布成功；仅原子 rename 完成后才记录 published。
+static NSString *AbyssSwapFixWriteState = @"notAttempted";
+static NSDictionary *AbyssSwapFixSubmissionDiagnostic;
+
+static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
+    return [@{@"operation": operation, @"observedAt": @(NSDate.date.timeIntervalSince1970),
+        @"resolvedTargetPath": AbyssSwapFixDirectoryPath() ?: (id)NSNull.null,
+        @"identity": @{@"uid": @(getuid()), @"euid": @(geteuid()), @"gid": @(getgid()),
+            @"egid": @(getegid()), @"pid": @(getpid())},
+        @"pathFailure": NSNull.null} mutableCopy];
+}
 
 @interface AbyssSwapFixTableController ()
 @property (nonatomic, strong) NSTimer *AbyssSwapFixTimer;
 @property (nonatomic, strong) dispatch_queue_t AbyssSwapFixIOQueue;
 @property (nonatomic, strong) NSDictionary *AbyssSwapFixReport;
+@property (nonatomic, strong) NSDictionary *AbyssSwapFixReadDiagnostic;
 @property (nonatomic, copy) NSString *AbyssSwapFixActiveRequestID;
 @property (nonatomic, copy) NSString *AbyssSwapFixDisplayState;
 @property (nonatomic, copy) NSString *AbyssSwapFixDisplayMessage;
@@ -102,7 +114,8 @@ static BOOL AbyssSwapFixSubmissionAttempted = NO;
         @autoreleasepool {
             NSString *error = nil;
             NSDictionary *report = nil;
-            int fd = AbyssSwapFixOpenDirectory(YES, &error);
+            NSMutableDictionary *diagnostic = AbyssSwapFixLocalObservation(@"status.read");
+            int fd = AbyssSwapFixOpenDirectoryWithDiagnostics(YES, diagnostic, &error);
             if (fd >= 0) {
                 BOOL missing = NO;
 #if ABYSS_SWAPFIX_UI_TEST
@@ -110,15 +123,18 @@ static BOOL AbyssSwapFixSubmissionAttempted = NO;
 #else
                 uid_t statusOwner = 0;
 #endif
-                report = AbyssSwapFixReadJSON(fd, "status.json", statusOwner, 0644,
-                    AbyssSwapFixStatusLimit, &missing, &error);
-                if (missing) error = @"尚无服务报告。请确认已安装并启动 root 服务；不会自动请求验证。";
+                report = AbyssSwapFixReadJSONWithDiagnostics(fd, "status.json", statusOwner, 0644,
+                    AbyssSwapFixStatusLimit, &missing, diagnostic, &error);
+                diagnostic[@"statusFileMissing"] = @(missing);
+                if (missing) error = @"尚无服务报告，无法据此判断服务是否运行；不会自动请求验证。";
                 close(fd);
             }
+            diagnostic[@"error"] = error ?: (id)NSNull.null;
             dispatch_async(dispatch_get_main_queue(), ^{
                 typeof(self) strongSelf = weakSelf;
                 if (!strongSelf || strongSelf.AbyssSwapFixGeneration != generation || !strongSelf.AbyssSwapFixVisible) return;
                 strongSelf.AbyssSwapFixReading = NO;
+                strongSelf.AbyssSwapFixReadDiagnostic = [diagnostic copy];
                 [strongSelf AbyssSwapFixReceiveReport:report error:error];
             });
         }
@@ -131,10 +147,19 @@ static BOOL AbyssSwapFixSubmissionAttempted = NO;
         report = nil;
     }
     self.AbyssSwapFixReport = report;
-    if (error) {
+    if (self.AbyssSwapFixActiveRequestID && ![AbyssSwapFixWriteState isEqualToString:@"published"]) {
+        BOOL failed = [AbyssSwapFixWriteState isEqualToString:@"notPublished"];
+        self.AbyssSwapFixDisplayState = failed ? @"failure" : @"pending";
+        NSString *submissionError = AbyssSwapFixSubmissionDiagnostic[@"error"];
+        if (![submissionError isKindOfClass:NSString.class]) submissionError = nil;
+        self.AbyssSwapFixDisplayMessage = failed ?
+            [NSString stringWithFormat:@"%@ 本次请求未发布；UUID 仅为尝试标识。本设置进程不再重试。服务是否运行未知。%@",
+                submissionError ?: @"请求写入失败。", error ? [@"\n最新读取：" stringByAppendingString:error] : @""] :
+            @"请求提交结果尚未确认，不会重复发送；服务状态未知。";
+    } else if (error) {
         self.AbyssSwapFixDisplayState = @"failure";
         self.AbyssSwapFixDisplayMessage = self.AbyssSwapFixActiveRequestID ?
-            [error stringByAppendingString:@" 已提交的请求可能仍在运行，不会自动重发。"] : error;
+            [error stringByAppendingString:@" 请求文件已发布，但服务处理结果未知；不会自动重发。"] : error;
     } else if (!report) {
         self.AbyssSwapFixDisplayState = self.AbyssSwapFixActiveRequestID ? @"pending" : @"idle";
         self.AbyssSwapFixDisplayMessage = @"暂无报告；不会自动申请内核原语。";
@@ -177,8 +202,8 @@ static BOOL AbyssSwapFixSubmissionAttempted = NO;
         @[@{@"title": stateTitle, @"detail": limited(self.AbyssSwapFixDisplayMessage ?: @"正在读取报告。")},
           @{@"title": @"基础报告与请求标识", @"detail": [NSString stringWithFormat:@"%@\n本次 UUID：%@\n磁盘报告仅展示，不作为授权。", limited(basic), request]}],
         @[@{@"title": @"验证内核读取", @"detail": @"需再次明确确认。每个服务进程仅尝试一次；仅打开页面不会触发。", @"action": @"probe"},
-          @{@"title": @"复制完整 JSON", @"detail": @"复制当前读取到的完整服务报告。", @"action": @"copy"},
-          @{@"title": @"系统分享完整 JSON", @"detail": @"通过系统分享面板导出完整报告。分享前请留意其中的设备与诊断信息。", @"action": @"share"}],
+          @{ @"title": @"复制诊断 JSON", @"detail": @"无服务报告也可导出本地诊断；不是 daemon 报告，不表示验证成功。", @"action": @"copy"},
+          @{ @"title": @"系统分享诊断 JSON", @"detail": @"本地诊断与服务报告（如有）分开标注。分享前请检查实际路径、身份及设备信息。", @"action": @"share"}],
         @[@{@"title": @"SwapFix 适配版", @"detail": [NSString stringWithFormat:@"作者 Ty · 版本 %@\n这是独立适配的运行验证版，不是原作者版本升级。", version]}]
     ];
 }
@@ -195,12 +220,12 @@ static BOOL AbyssSwapFixSubmissionAttempted = NO;
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     (void)tableView;
     if (section == 1) return @"页面可见时每 2 秒被动读取；离开页面或进入后台即停止轮询。旧报告不代表本次检测成功。";
-    if (section == 2) return @"发送后本设置进程不再发送第二次请求。再次验证须手动重启服务及设置进程，并重新明确确认；不会自动执行重启。";
+    if (section == 2) return @"确认尝试后（即使未发布）本设置进程不再发送第二次请求。再次验证须手动重启服务及设置进程，并重新明确确认；不会自动执行重启。";
     return nil;
 }
 - (BOOL)AbyssSwapFixActionEnabled:(NSString *)action {
     if ([action isEqualToString:@"probe"]) return !AbyssSwapFixSubmissionAttempted && !self.AbyssSwapFixActiveRequestID && !self.AbyssSwapFixConfirming;
-    return self.AbyssSwapFixReport != nil;
+    return [@[@"copy", @"share"] containsObject:action];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"AbyssSwapFixCell"];
@@ -266,6 +291,7 @@ static BOOL AbyssSwapFixSubmissionAttempted = NO;
 - (void)AbyssSwapFixSubmitConfirmedProbe {
     if (AbyssSwapFixSubmissionAttempted || self.AbyssSwapFixActiveRequestID) return;
     AbyssSwapFixSubmissionAttempted = YES;
+    AbyssSwapFixWriteState = @"inProgress";
     NSString *requestID = NSUUID.UUID.UUIDString;
     AbyssSwapFixSubmittedRequestID = requestID;
     self.AbyssSwapFixActiveRequestID = requestID;
@@ -278,22 +304,30 @@ static BOOL AbyssSwapFixSubmissionAttempted = NO;
         @autoreleasepool {
             NSString *error = nil;
             BOOL ok = NO;
+            NSMutableDictionary *diagnostic = AbyssSwapFixLocalObservation(@"request.identity");
             if (getuid() != AbyssSwapFixMobileUID() || geteuid() != AbyssSwapFixMobileUID()) {
                 error = @"设置面板不是预期的 mobile 身份，已拒绝发送。";
             } else {
-                int fd = AbyssSwapFixOpenDirectory(YES, &error);
+                diagnostic[@"operation"] = @"request.openDirectory";
+                int fd = AbyssSwapFixOpenDirectoryWithDiagnostics(YES, diagnostic, &error);
                 if (fd >= 0) {
+                    diagnostic[@"operation"] = @"request.writeJSON";
                     NSDictionary *request = @{@"schema": @1, @"action": @"probe", @"requestID": requestID};
-                    ok = AbyssSwapFixWriteJSON(fd, "request.json", request, 0600, AbyssSwapFixRequestLimit, &error);
+                    ok = AbyssSwapFixWriteJSONWithDiagnostics(fd, "request.json", request, 0600, AbyssSwapFixRequestLimit, diagnostic, &error);
                     close(fd);
                 }
             }
+            diagnostic[@"error"] = error ?: (id)NSNull.null;
+            diagnostic[@"writeSucceeded"] = @(ok);
             dispatch_async(dispatch_get_main_queue(), ^{
+                // 控制器离开后仍保留结果；重进页面不能把失败的尝试误报成已提交。
+                AbyssSwapFixWriteState = ok ? @"published" : @"notPublished";
+                AbyssSwapFixSubmissionDiagnostic = [diagnostic copy];
                 typeof(self) strongSelf = weakSelf;
                 if (!strongSelf) return;
                 strongSelf.AbyssSwapFixDisplayState = ok ? @"pending" : @"failure";
-                strongSelf.AbyssSwapFixDisplayMessage = ok ? @"请求已提交，等待同 UUID 的服务报告；不会重复发送。" :
-                    [(error ?: @"请求发送失败。") stringByAppendingString:@" 为避免重复初始化，本设置进程不再重试。"];
+                strongSelf.AbyssSwapFixDisplayMessage = ok ? @"请求文件已发布，等待同 UUID 的服务报告；服务处理结果未知，不会重复发送。" :
+                    [(error ?: @"请求发送失败。") stringByAppendingString:@" 本次请求未发布；UUID 仅为尝试标识。本设置进程不再重试。服务是否运行未知。"];
                 [strongSelf.tableView reloadData];
                 if (ok) [strongSelf AbyssSwapFixPoll];
             });
@@ -301,16 +335,39 @@ static BOOL AbyssSwapFixSubmissionAttempted = NO;
     });
 }
 
+- (NSDictionary *)AbyssSwapFixExportObject {
+    BOOL published = [AbyssSwapFixWriteState isEqualToString:@"published"];
+    BOOL notPublished = [AbyssSwapFixWriteState isEqualToString:@"notPublished"];
+    BOOL matching = self.AbyssSwapFixActiveRequestID &&
+        [AbyssSwapFixUUID(self.AbyssSwapFixReport[@"requestID"]) isEqualToString:self.AbyssSwapFixActiveRequestID];
+    NSString *outcome = @"unknown";
+    if (published && matching && [@[@"success", @"failure"] containsObject:self.AbyssSwapFixReport[@"state"]])
+        outcome = [@"reported_" stringByAppendingString:self.AbyssSwapFixReport[@"state"]];
+    NSMutableDictionary *local = AbyssSwapFixLocalObservation(@"export.snapshot");
+    local[@"lastRead"] = self.AbyssSwapFixReadDiagnostic ?: (id)NSNull.null;
+    local[@"submission"] = AbyssSwapFixSubmissionDiagnostic ?: (id)NSNull.null;
+    local[@"request"] = @{@"requestID": self.AbyssSwapFixActiveRequestID ?: (id)NSNull.null,
+        @"attemptedInThisProcess": @(AbyssSwapFixSubmissionAttempted), @"writeState": AbyssSwapFixWriteState,
+        @"writeSucceeded": published ? @YES : (notPublished ? @NO : (id)NSNull.null),
+        @"result": outcome, @"automaticResend": @NO};
+    local[@"displayState"] = self.AbyssSwapFixDisplayState ?: @"idle";
+    local[@"displayMessage"] = self.AbyssSwapFixDisplayMessage ?: @"尚未读取";
+    return @{@"localDiagnosticSchema": @1, @"kind": @"local_diagnostic", @"source": @"preferences_process",
+        @"version": AbyssSwapFixVersion, @"generatedAt": @(NSDate.date.timeIntervalSince1970),
+        @"notice": @"本文件由设置面板生成，不是 daemon 报告，不代表验证成功或服务在线。serviceReport 仅附上通过协议校验的磁盘报告；实际路径与身份可能涉及隐私。",
+        @"serviceLiveness": @"unknown", @"local": local,
+        @"serviceReport": self.AbyssSwapFixReport ?: (id)NSNull.null};
+}
+
 - (void)AbyssSwapFixExportJSON:(BOOL)share sourceIndexPath:(NSIndexPath *)indexPath {
-    if (!self.AbyssSwapFixReport) { [self AbyssSwapFixNotice:@"暂无有效服务报告。"]; return; }
     NSError *error = nil;
-    NSData *data = [NSJSONSerialization dataWithJSONObject:self.AbyssSwapFixReport
+    NSData *data = [NSJSONSerialization dataWithJSONObject:[self AbyssSwapFixExportObject]
         options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys error:&error];
     NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
     if (error || !text) { [self AbyssSwapFixNotice:@"完整报告 JSON 编码失败，未导出。"]; return; }
     if (!share) {
         UIPasteboard.generalPasteboard.string = text;
-        [self AbyssSwapFixNotice:@"已复制完整 JSON。报告仅用于诊断展示，不作为授权凭据。"]; return;
+        [self AbyssSwapFixNotice:@"已复制本地诊断 JSON（含服务报告附录，如有）。这不是 daemon 报告或验证成功证明。"]; return;
     }
     if (self.presentedViewController) return;
     UIActivityViewController *controller = [[UIActivityViewController alloc] initWithActivityItems:@[text] applicationActivities:nil];
@@ -330,6 +387,11 @@ static BOOL AbyssSwapFixSubmissionAttempted = NO;
     self.AbyssSwapFixTestInput = YES;
     [self AbyssSwapFixStopPolling];
     self.AbyssSwapFixActiveRequestID = AbyssSwapFixUUID(requestID);
+    // 外部输入夹具明确模拟已发布/未尝试，不把 UUID 本身当作生产提交证据。
+    AbyssSwapFixWriteState = self.AbyssSwapFixActiveRequestID ? @"published" : @"notAttempted";
+    AbyssSwapFixSubmissionAttempted = self.AbyssSwapFixActiveRequestID != nil;
+    AbyssSwapFixSubmissionDiagnostic = nil;
+    self.AbyssSwapFixReadDiagnostic = nil;
     self.AbyssSwapFixPendingSince = self.AbyssSwapFixActiveRequestID ? NSDate.date : nil;
     [self AbyssSwapFixReceiveReport:status error:nil];
 }
@@ -340,11 +402,19 @@ static BOOL AbyssSwapFixSubmissionAttempted = NO;
     [self AbyssSwapFixStopPolling];
     [self AbyssSwapFixReceiveReport:nil error:message];
 }
+- (void)AbyssSwapFixInjectSubmissionFailureForTesting:(NSDictionary *)diagnostic requestID:(NSString *)requestID {
+    [self AbyssSwapFixInjectStatusForTesting:nil activeRequestID:requestID];
+    AbyssSwapFixWriteState = @"notPublished";
+    AbyssSwapFixSubmissionDiagnostic = diagnostic;
+    [self AbyssSwapFixReceiveReport:nil error:nil];
+}
 - (NSDictionary *)AbyssSwapFixPresentationForTesting {
     [self loadViewIfNeeded];
     return @{@"state": self.AbyssSwapFixDisplayState ?: @"idle", @"message": self.AbyssSwapFixDisplayMessage ?: @"",
              @"activeRequestID": self.AbyssSwapFixActiveRequestID ?: (id)NSNull.null,
              @"canRequest": @([self AbyssSwapFixActionEnabled:@"probe"]),
+             @"canCopy": @([self AbyssSwapFixActionEnabled:@"copy"]),
+             @"canShare": @([self AbyssSwapFixActionEnabled:@"share"]),
              @"report": self.AbyssSwapFixReport ?: (id)NSNull.null};
 }
 #endif

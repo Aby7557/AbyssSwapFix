@@ -1,6 +1,6 @@
 # SwapFix 适配版 · AbyssSwapFix
 
-**1.0.0 · 作者 Ty · 仅 RootHide · 运行验证版，尚未启用扩容。**
+**1.0.1 · 作者 Ty · 仅 RootHide · 运行验证版，尚未启用扩容。**
 
 本项目是独立重写的运行验证工程，不是原作者版本升级，不复用或分发原版可执行文件、内核镜像、IPA、用户报告或设备截图。
 
@@ -27,12 +27,13 @@
 
 ## 安装与使用
 
-1. 下载**本次 CI 已验包**的 `com.abyss.swapfix_1.0.0_iphoneos-arm64e-roothide.deb`，核对同批 `SHA256SUMS`、`provenance.json` 与 `verification.json`。
+1. 下载**本次 CI 已验包**的 `com.abyss.swapfix_1.0.1_iphoneos-arm64e-roothide.deb`，核对同批 `SHA256SUMS`、`provenance.json` 与 `verification.json`。
 2. 用户自行决定是否在匹配的 RootHide 环境安装。仓库和 CI 不连接设备、不自动安装。
 3. 本包不含安装/卸载维护脚本，不主动 `killall Preferences`，不在安装时申请原语。launchd 配置 `RunAtLoad=true`、`KeepAlive=false`，启动只做基础报告；服务未加载时需用户通过已确认的越狱服务管理方式加载或在下一次正常加载 launchd 项目时启动。不要把无报告误认为已检测成功。
 4. 打开设置面板先阅读“运行验证版，尚未启用扩容”。需要验证时，点击“验证内核读取”，再次阅读初始化风险并确认。仅打开页面/确认框不会发出请求。
 5. 等待同 UUID 报告。失败、超时或旧报告不会自动重发。服务退出也不会由 KeepAlive 无限重启。若确需再次验证，用户须自行重启服务及设置进程并重新确认。
-6. 可复制/分享完整 JSON；分享前检查诊断信息，不将真实报告自动上传到本公开仓库。
+6. 无服务报告也可点击“复制诊断 JSON”或“系统分享诊断 JSON”。导出明确标注 `local_diagnostic`，包含设置进程身份、实际解析目标、读取/发布阶段的路径失败证据，以及请求是否发布、结果是否未知。有效服务报告仅单列在 `serviceReport`；本地诊断不冒充 daemon 报告或检测成功。
+7. 目录安全错误不证明 daemon 未运行或初始化失败。先导出诊断，不要反复提交 UUID、修改系统目录权限或自行猜测随机 RootHide 路径。分享前检查诊断中的路径与设备信息，不将真实报告自动上传到本公开仓库。
 
 ### IPC 与权限
 

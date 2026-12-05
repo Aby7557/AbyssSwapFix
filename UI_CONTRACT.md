@@ -1,4 +1,4 @@
-# UI 集成契约（1.0.0）
+# UI 集成契约（1.0.1）
 
 ## 入口与同源页面
 
@@ -25,4 +25,13 @@
 
 scripts/ui/AbyssSwapFixHarness.m 已同步真实成功 fixture，并补充非完整阶段、kernelReadVerified=false 的负向断言，未放宽生产校验。
 
-本轮仅人工静态复核；没有本地测试、语法检查、编译、提交或推送。可以交由父代理推送远端 CI。模拟器通过不代表真机内核读取、权限、PSViewController 包装或 PreferenceLoader 加载已验证。
+本轮不执行本地测试、语法检查或编译；由对应提交的远端 CI 提供构建、验包及 UIKit 结果。模拟器通过不代表真机内核读取、权限、PSViewController 包装或 PreferenceLoader 加载已验证。
+
+## 本地诊断导出（1.0.1）
+
+- 复制/分享不再依赖服务报告存在。导出顶层 `kind=local_diagnostic`、`source=preferences_process`，与服务协议分离；`serviceReport` 为通过当前版本协议校验的磁盘报告或 null。
+- `local.resolvedTargetPath` 是导出时官方路径解析的实际返回；`local.identity` 记录 UID/EUID/GID/EGID/PID。`local.lastRead` 和 `local.submission` 分别保留读取与请求发布的观察，不以轮询覆盖原始提交失败。
+- `pathFailure` 含路径、阶段、实际 stat 的 UID/GID/modeOctal、errno 和原因；策略拒绝 errno=0，不冒充系统调用错误；未读到元数据用 null。已打开 fd 优先使用 F_GETPATH，无法取得时保留逐段遍历路径。
+- 请求状态为 `notAttempted/inProgress/notPublished/published`；`writeSucceeded` 只有确认发布/失败时为 true/false，其余为 null。生成 UUID 不是发布证明；未匹配终态报告的 `result=unknown`。`serviceLiveness` 始终 unknown，磁盘报告不证明在线。
+- 测试新增真实沙盒临时文件触发目录类型拒绝，以及无服务报告的真实复制/原生分享交互；临时文件不属于用户设备，不改系统目录权限。保留既有全部布局和 UUID/成功门控断言。
+

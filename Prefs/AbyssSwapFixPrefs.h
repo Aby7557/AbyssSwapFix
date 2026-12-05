@@ -21,6 +21,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)AbyssSwapFixInjectStatusForTesting:(nullable NSDictionary *)status
                        activeRequestID:(nullable NSString *)requestID;
 - (void)AbyssSwapFixInjectReadErrorForTesting:(NSString *)message;
+- (void)AbyssSwapFixInjectSubmissionFailureForTesting:(NSDictionary *)diagnostic requestID:(NSString *)requestID;
+- (NSDictionary *)AbyssSwapFixExportObject;
 - (NSDictionary *)AbyssSwapFixPresentationForTesting;
 #endif
 @end

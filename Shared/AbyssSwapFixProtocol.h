@@ -20,7 +20,7 @@
 #endif
 
 // 这里只定义固定路径与受限 JSON 协议；状态文件不是授权凭据。
-static NSString * const AbyssSwapFixVersion = @"1.0.2";
+static NSString * const AbyssSwapFixVersion = @"1.0.3";
 static const NSUInteger AbyssSwapFixRequestLimit = 4096;
 static const NSUInteger AbyssSwapFixStatusLimit = 262144;
 

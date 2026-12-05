@@ -26,7 +26,7 @@ static NSDictionary *AbyssSwapFixFixture(NSString *state, NSString *request) {
     BOOL complete = [state isEqualToString:@"success"];
     NSDictionary *basic = @{@"ok":@YES,@"stage":@"basic",@"message":@"模拟器外部基础报告输入，不代表真机检测。",@"details":@{@"fixture":@YES}};
     NSDictionary *result = @{@"ok":@(complete),@"stage":complete ? @"probe.complete" : @"probe.fixture",@"message":@"模拟器外部报告输入：仅验证布局和状态解析，不代表真机内核读取。",@"details":@{@"fixture":@YES,@"kernelReadVerified":@(complete)}};
-    return @{@"schema":@1,@"version":@"1.0.2",@"serviceID":@"10000000-0000-4000-8000-000000000001",@"state":state,@"requestID":request ?: (id)NSNull.null,@"updatedAt":@1700000000,@"probeConsumed":@YES,@"message":@"读取报告已完成。尚未启用扩容。",@"basic":basic,@"probe":result};
+    return @{@"schema":@1,@"version":@"1.0.3",@"serviceID":@"10000000-0000-4000-8000-000000000001",@"state":state,@"requestID":request ?: (id)NSNull.null,@"updatedAt":@1700000000,@"probeConsumed":@YES,@"message":@"读取报告已完成。尚未启用扩容。",@"basic":basic,@"probe":result};
 }
 static void AbyssSwapFixScreenshot(UIWindow *window, NSString *suffix) {
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
@@ -223,6 +223,27 @@ static void AbyssSwapFixTestAncestorPolicy(void) {
     NSDictionary *unknown = [self.panel AbyssSwapFixExportObject][@"local"][@"request"];
     AbyssSwapFixCheck([unknown[@"writeSucceeded"] isEqual:@YES] && [unknown[@"result"] isEqual:@"unknown"], @"发布成功但读取失败应明确结果未知");
     [self AbyssSwapFixLayoutRows]; AbyssSwapFixScreenshot(self.window,@"failure-bottom");
+    // 只增加既有流程中的消息/导出断言，不新增页面或截图。
+    NSMutableDictionary *unknownBuild = [AbyssSwapFixFixture(@"failure",request) mutableCopy];
+    NSDictionary *fileDiagnostic = @{@"stage": @"probe.files.size", @"object": @"libjailbreak.dylib",
+        @"check": @"reference_size", @"expected": @605664, @"observed": @600000, @"errno": @0,
+        @"errnoMessage": @"非系统调用错误", @"classification": @"unknown_build"};
+    NSString *fileMessage = @"libjailbreak.dylib：reference_size 检查失败；expected=605664；observed=600000；errno=0。unknown_build：与固定参考构建不匹配，拒绝加载/初始化；不据此判断来源、损坏或恶意。";
+    unknownBuild[@"message"] = fileMessage;
+    unknownBuild[@"probe"] = @{@"ok": @NO, @"stage": @"probe.files.size", @"message": fileMessage,
+        @"details": @{@"libraryBuildStatus": @"unknown_build", @"libraryLoaded": @NO,
+            @"initializationAttempted": @NO, @"fileDiagnostic": fileDiagnostic}};
+    [self.panel AbyssSwapFixInjectStatusForTesting:unknownBuild activeRequestID:request];
+    AbyssSwapFixCheck([[self AbyssSwapFixStateTitle] containsString:@"失败"], @"未知构建不能显示成功");
+    NSDictionary *filePresentation = [self.panel AbyssSwapFixPresentationForTesting];
+    AbyssSwapFixCheck([filePresentation[@"message"] isEqual:fileMessage], @"面板丢失具体文件失败消息");
+    UITableViewCell *fileCell = [self.panel tableView:self.panel.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
+    AbyssSwapFixCheck([fileCell.detailTextLabel.text containsString:@"unknown_build"] &&
+        [fileCell.detailTextLabel.text containsString:@"errno=0"], @"真实状态cell未呈现未知构建和errno");
+    NSDictionary *fileExport = [self.panel AbyssSwapFixExportObject];
+    AbyssSwapFixCheck([fileExport[@"serviceReport"][@"probe"][@"details"][@"fileDiagnostic"] isEqual:fileDiagnostic], @"导出丢失结构化文件诊断");
+    AbyssSwapFixCheck([NSJSONSerialization isValidJSONObject:fileExport], @"文件诊断导出不可编码");
+    [self AbyssSwapFixLayoutRows];
     NSMutableDictionary *incomplete = [AbyssSwapFixFixture(@"success",request) mutableCopy];
     NSMutableDictionary *incompleteProbe = [incomplete[@"probe"] mutableCopy];
     incompleteProbe[@"stage"] = @"probe.library";

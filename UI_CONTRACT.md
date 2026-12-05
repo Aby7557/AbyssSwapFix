@@ -1,4 +1,4 @@
-# UI 集成契约（1.0.2）
+# UI 集成契约（1.0.3）
 
 ## 入口与同源页面
 
@@ -27,7 +27,7 @@ scripts/ui/AbyssSwapFixHarness.m 已同步真实成功 fixture，并补充非完
 
 本轮不执行本地测试、语法检查或编译；由对应提交的远端 CI 提供构建、验包及 UIKit 结果。模拟器通过不代表真机内核读取、权限、PSViewController 包装或 PreferenceLoader 加载已验证。
 
-## 本地诊断导出（1.0.2）
+## 本地诊断导出（1.0.3）
 
 - 复制/分享不再依赖服务报告存在。导出顶层 `kind=local_diagnostic`、`source=preferences_process`，与服务协议分离；`serviceReport` 为通过当前版本协议校验的磁盘报告或 null。
 - `local.resolvedTargetPath` 是导出时官方路径解析的实际返回；`local.identity` 记录 UID/EUID/GID/EGID/PID。`local.lastRead` 和 `local.submission` 分别保留读取与请求发布的观察，不以轮询覆盖原始提交失败。
@@ -35,3 +35,7 @@ scripts/ui/AbyssSwapFixHarness.m 已同步真实成功 fixture，并补充非完
 - 请求状态为 `notAttempted/inProgress/notPublished/published`；`writeSucceeded` 只有确认发布/失败时为 true/false，其余为 null。生成 UUID 不是发布证明；未匹配终态报告的 `result=unknown`。`serviceLiveness` 始终 unknown，磁盘报告不证明在线。
 - 测试新增真实沙盒临时文件触发目录类型拒绝，以及无服务报告的真实复制/原生分享交互；临时文件不属于用户设备，不改系统目录权限。保留既有全部布局和 UUID/成功门控断言。
 
+
+## 文件诊断传递（1.0.3）
+
+`probe.message` 沿用失败态呈现通道，包含对象、检查、expected/observed、errno 与中立 unknown_build 说明。详细 `fileDiagnostic` 和 `fileEvidence` 经 `serviceReport.probe.details` 原样导出；不把文件不匹配提升为成功，不增加加载授权。本轮不改生产面板布局，不新增截图；仅在既有模拟器流程增加消息和导出断言。

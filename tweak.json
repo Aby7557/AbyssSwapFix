@@ -5,7 +5,7 @@
   "package": "com.abyss.swapfix",
   "author": "Ty",
   "preferences": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "sdk_version": "16.5",
   "deployment_ios": "16.0",
   "schemes": [

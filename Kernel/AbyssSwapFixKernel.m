@@ -117,68 +117,148 @@ static BOOL AbyssSwapFixSameFile(const struct stat *a, const struct stat *b) {
         a->st_ctimespec.tv_sec == b->st_ctimespec.tv_sec &&
         a->st_ctimespec.tv_nsec == b->st_ctimespec.tv_nsec;
 }
-static BOOL AbyssSwapFixTrustedMode(const struct stat *s, BOOL directory) {
-    return (directory ? S_ISDIR(s->st_mode) : S_ISREG(s->st_mode)) &&
-        s->st_uid == 0 && !(s->st_mode & (S_IWGRP | S_IWOTH)) &&
-        (directory || (s->st_nlink == 1 && s->st_size > 0 && s->st_size <= 32 * 1024 * 1024));
+// 诊断不参与授权；errno 只取失败系统调用的现场值，策略拒绝固定为 0。
+static NSDictionary *AbyssSwapFixFileMetadata(const struct stat *s) {
+    return @{@"uid": @(s->st_uid), @"gid": @(s->st_gid),
+             @"mode": [NSString stringWithFormat:@"%06o", (unsigned int)s->st_mode],
+             @"links": @(s->st_nlink), @"size": @(s->st_size),
+             @"device": @((unsigned long long)s->st_dev), @"inode": @((unsigned long long)s->st_ino),
+             @"mtimeSeconds": @(s->st_mtimespec.tv_sec), @"mtimeNanos": @(s->st_mtimespec.tv_nsec),
+             @"ctimeSeconds": @(s->st_ctimespec.tv_sec), @"ctimeNanos": @(s->st_ctimespec.tv_nsec)};
 }
-static BOOL AbyssSwapFixHash(AbyssSwapFixPinnedFile *file, NSString **error) {
+static BOOL AbyssSwapFixFileFailure(NSMutableDictionary *details, NSString **error,
+    NSString *stage, NSString *object, NSString *check, id expected, id observed,
+    int code, NSString *classification) {
+    NSString *reason = code ? ([NSString stringWithUTF8String:strerror(code)] ?: @"无法解码") : @"非系统调用错误";
+    details[@"fileDiagnostic"] = @{@"stage": stage, @"object": object, @"check": check,
+        @"expected": expected, @"observed": observed, @"errno": @(code),
+        @"errnoMessage": reason, @"classification": classification};
+    BOOL unknown = [classification isEqualToString:@"unknown_build"];
+    if (unknown) details[@"libraryBuildStatus"] = @"unknown_build";
+    *error = [NSString stringWithFormat:@"%@：%@ 检查失败；expected=%@；observed=%@；errno=%d（%@）。%@",
+        object, check, expected, observed, code, reason, unknown ?
+        @"unknown_build：与固定参考构建不匹配，拒绝加载/初始化；不据此判断来源、损坏或恶意。" : @"已停止。"];
+    return NO;
+}
+static NSString *AbyssSwapFixFileStage(NSDictionary *details, NSString *fallback) {
+    return details[@"fileDiagnostic"][@"stage"] ?: fallback;
+}
+static BOOL AbyssSwapFixCheckMode(const struct stat *s, BOOL directory, NSString *object,
+    NSString *stage, NSMutableDictionary *details, NSString **error) {
+    if (!(directory ? S_ISDIR(s->st_mode) : S_ISREG(s->st_mode)))
+        return AbyssSwapFixFileFailure(details, error, stage, object, @"type", directory ? @"directory" : @"regular_file",
+            AbyssSwapFixFileMetadata(s), 0, @"security_policy");
+    if (s->st_uid != 0)
+        return AbyssSwapFixFileFailure(details, error, stage, object, @"owner", @0, @(s->st_uid), 0, @"security_policy");
+    if (s->st_mode & (S_IWGRP | S_IWOTH))
+        return AbyssSwapFixFileFailure(details, error, stage, object, @"writable_bits", @"mode & 0022 == 0",
+            AbyssSwapFixFileMetadata(s), 0, @"security_policy");
+    if (!directory && s->st_nlink != 1)
+        return AbyssSwapFixFileFailure(details, error, stage, object, @"single_link", @1, @(s->st_nlink), 0, @"security_policy");
+    if (!directory && (s->st_size <= 0 || s->st_size > 32 * 1024 * 1024))
+        return AbyssSwapFixFileFailure(details, error, stage, object, @"size_bounds", @"1..33554432 bytes",
+            @(s->st_size), 0, @"file_size_policy");
+    return YES;
+}
+static BOOL AbyssSwapFixHash(AbyssSwapFixPinnedFile *file, NSMutableDictionary *details,
+                             BOOL requireMatch, NSString **error) {
+    NSString *object = [NSString stringWithUTF8String:file->name];
     struct stat before, after;
-    if (fstat(file->fd, &before) != 0 || !AbyssSwapFixTrustedMode(&before, NO) ||
-        !AbyssSwapFixSameFile(&file->identity, &before)) {
-        *error = @"库文件属性发生变化或不满足 root 所有、不可由组/其他用户写入的要求。";
-        return NO;
-    }
+    if (fstat(file->fd, &before) != 0)
+        return AbyssSwapFixFileFailure(details, error, @"probe.sha256.fstat", object, @"fstat_before", @"success", @"failed", errno, @"filesystem_error");
+    if (!AbyssSwapFixCheckMode(&before, NO, object, @"probe.sha256.policy", details, error)) return NO;
+    if (!AbyssSwapFixSameFile(&file->identity, &before))
+        return AbyssSwapFixFileFailure(details, error, @"probe.sha256.identity", object, @"identity_before",
+            AbyssSwapFixFileMetadata(&file->identity), AbyssSwapFixFileMetadata(&before), 0, @"identity_changed");
     CC_SHA256_CTX context;
-    if (CC_SHA256_Init(&context) != 1) { *error = @"SHA-256 初始化失败。"; return NO; }
+    if (CC_SHA256_Init(&context) != 1)
+        return AbyssSwapFixFileFailure(details, error, @"probe.sha256.init", object, @"sha256_init", @1, @0, 0, @"hash_error");
     uint8_t buffer[16384];
     off_t offset = 0;
     while (offset < before.st_size) {
         size_t size = (size_t)MIN((off_t)sizeof(buffer), before.st_size - offset);
         ssize_t count = pread(file->fd, buffer, size, offset);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0 || CC_SHA256_Update(&context, buffer, (CC_LONG)count) != 1) {
-            *error = @"读取实际库文件或计算 SHA-256 失败。"; return NO;
-        }
+        int readErrno = count < 0 ? errno : 0;
+        if (count < 0 && readErrno == EINTR) continue;
+        if (count <= 0)
+            return AbyssSwapFixFileFailure(details, error, @"probe.sha256.read", object, @"pread", @"positive byte count",
+                @{@"offset": @(offset), @"requested": @(size), @"returned": @(count)}, readErrno, @"filesystem_error");
+        if (CC_SHA256_Update(&context, buffer, (CC_LONG)count) != 1)
+            return AbyssSwapFixFileFailure(details, error, @"probe.sha256.update", object, @"sha256_update", @1, @0, 0, @"hash_error");
         offset += count;
     }
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-    if (CC_SHA256_Final(digest, &context) != 1 || fstat(file->fd, &after) != 0 ||
-        !AbyssSwapFixSameFile(&before, &after)) {
-        *error = @"散列期间文件发生变化或 SHA-256 失败。"; return NO;
-    }
+    if (CC_SHA256_Final(digest, &context) != 1)
+        return AbyssSwapFixFileFailure(details, error, @"probe.sha256.final", object, @"sha256_final", @1, @0, 0, @"hash_error");
+    if (fstat(file->fd, &after) != 0)
+        return AbyssSwapFixFileFailure(details, error, @"probe.sha256.fstat", object, @"fstat_after", @"success", @"failed", errno, @"filesystem_error");
+    if (!AbyssSwapFixSameFile(&before, &after))
+        return AbyssSwapFixFileFailure(details, error, @"probe.sha256.identity", object, @"identity_after",
+            AbyssSwapFixFileMetadata(&before), AbyssSwapFixFileMetadata(&after), 0, @"identity_changed");
     char hex[CC_SHA256_DIGEST_LENGTH * 2 + 1];
     const char *digits = "0123456789abcdef";
     for (size_t i = 0; i < sizeof(digest); i++) {
         hex[i * 2] = digits[digest[i] >> 4]; hex[i * 2 + 1] = digits[digest[i] & 15];
     }
     hex[sizeof(hex) - 1] = 0;
-    if (strcmp(hex, file->hash) != 0) {
-        *error = [NSString stringWithFormat:@"%s 的 SHA-256 不匹配官方 3.0.13-30 basebin；拒绝初始化。", file->name];
-        return NO;
-    }
+    NSMutableDictionary *evidence = details[@"fileEvidence"];
+    if (!evidence) { evidence = [NSMutableDictionary dictionary]; details[@"fileEvidence"] = evidence; }
+    evidence[object] = @{@"metadata": AbyssSwapFixFileMetadata(&after), @"expectedSHA256": [NSString stringWithUTF8String:file->hash],
+        @"observedSHA256": [NSString stringWithUTF8String:hex], @"hashedBytes": @(offset), @"hashLimitBytes": @(32 * 1024 * 1024),
+        @"identityVerified": @YES, @"referenceMatch": @(strcmp(hex, file->hash) == 0)};
+    if (requireMatch && strcmp(hex, file->hash) != 0)
+        return AbyssSwapFixFileFailure(details, error, @"probe.sha256.mismatch", object, @"sha256",
+            [NSString stringWithUTF8String:file->hash], [NSString stringWithUTF8String:hex], 0, @"unknown_build");
     return YES;
 }
 
 static BOOL AbyssSwapFixVerifyPinned(int directoryFD, NSString *directory,
                                     const struct stat *directoryIdentity,
-                                    AbyssSwapFixPinnedFile files[AbyssSwapFixFileCount], NSString **error) {
+                                    AbyssSwapFixPinnedFile files[AbyssSwapFixFileCount],
+                                    NSMutableDictionary *details, NSString **error) {
     struct stat opened, named;
-    if (fstat(directoryFD, &opened) != 0 || lstat(directory.fileSystemRepresentation, &named) != 0 ||
-        !AbyssSwapFixSameFile(directoryIdentity, &opened) ||
-        !AbyssSwapFixSameFile(directoryIdentity, &named)) {
-        *error = @"basebin 目录已变化或被替换，已停止。"; return NO;
-    }
+    if (fstat(directoryFD, &opened) != 0)
+        return AbyssSwapFixFileFailure(details, error, @"probe.files.recheck", directory, @"directory_fstat", @"success", @"failed", errno, @"filesystem_error");
+    if (lstat(directory.fileSystemRepresentation, &named) != 0)
+        return AbyssSwapFixFileFailure(details, error, @"probe.files.recheck", directory, @"directory_lstat", @"success", @"failed", errno, @"filesystem_error");
+    if (!AbyssSwapFixSameFile(directoryIdentity, &opened))
+        return AbyssSwapFixFileFailure(details, error, @"probe.files.recheck", directory, @"directory_fd_identity",
+            AbyssSwapFixFileMetadata(directoryIdentity), AbyssSwapFixFileMetadata(&opened), 0, @"identity_changed");
+    if (!AbyssSwapFixSameFile(directoryIdentity, &named))
+        return AbyssSwapFixFileFailure(details, error, @"probe.files.recheck", directory, @"directory_path_identity",
+            AbyssSwapFixFileMetadata(directoryIdentity), AbyssSwapFixFileMetadata(&named), 0, @"identity_changed");
     for (size_t i = 0; i < AbyssSwapFixFileCount; i++) {
-        if (fstatat(directoryFD, files[i].name, &named, AT_SYMLINK_NOFOLLOW) != 0 ||
-            !AbyssSwapFixSameFile(&files[i].identity, &named) ||
-            !AbyssSwapFixHash(&files[i], error)) {
-            if (!*error) *error = @"库路径与已打开文件不再一致，已停止。";
-            return NO;
-        }
+        NSString *object = [directory stringByAppendingPathComponent:[NSString stringWithUTF8String:files[i].name]];
+        if (fstatat(directoryFD, files[i].name, &named, AT_SYMLINK_NOFOLLOW) != 0)
+            return AbyssSwapFixFileFailure(details, error, @"probe.files.recheck", object, @"fstatat", @"success", @"failed", errno, @"filesystem_error");
+        if (!AbyssSwapFixSameFile(&files[i].identity, &named))
+            return AbyssSwapFixFileFailure(details, error, @"probe.files.recheck", object, @"path_identity",
+                AbyssSwapFixFileMetadata(&files[i].identity), AbyssSwapFixFileMetadata(&named), 0, @"identity_changed");
+        if (!AbyssSwapFixHash(&files[i], details, YES, error)) return NO;
     }
     return YES;
 }
+// 大小不匹配仍是硬闸门；只在原有权限/身份/32 MiB 上限内读取证据，绝不加载。
+static BOOL AbyssSwapFixOpenPinned(int directoryFD, AbyssSwapFixPinnedFile *file,
+    const struct stat *original, NSMutableDictionary *details, NSString **error) {
+    NSString *object = [NSString stringWithUTF8String:file->name];
+    file->fd = openat(directoryFD, file->name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (file->fd < 0)
+        return AbyssSwapFixFileFailure(details, error, @"probe.files.open", object, @"openat", @"read-only no-follow FD", @"failed", errno, @"filesystem_error");
+    if (fstat(file->fd, &file->identity) != 0)
+        return AbyssSwapFixFileFailure(details, error, @"probe.files.stat", object, @"fstat", @"success", @"failed", errno, @"filesystem_error");
+    if (!AbyssSwapFixCheckMode(&file->identity, NO, object, @"probe.files.policy", details, error)) return NO;
+    if (original && !AbyssSwapFixSameFile(original, &file->identity))
+        return AbyssSwapFixFileFailure(details, error, @"probe.files.identity", object, @"open_identity",
+            AbyssSwapFixFileMetadata(original), AbyssSwapFixFileMetadata(&file->identity), 0, @"identity_changed");
+    if (original && file->identity.st_size != 605664) {
+        if (!AbyssSwapFixHash(file, details, NO, error)) return NO;
+        return AbyssSwapFixFileFailure(details, error, @"probe.files.size", object, @"reference_size", @605664,
+            @(file->identity.st_size), 0, @"unknown_build");
+    }
+    return YES;
+}
+
 static BOOL AbyssSwapFixImageFile(const char *imagePath, AbyssSwapFixPinnedFile *file) {
     if (!imagePath) return NO;
     struct stat s;
@@ -374,10 +454,20 @@ NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
         return AbyssSwapFixResult(NO, @"probe.path", @"库路径必须是无空字符的绝对 libjailbreak.dylib 路径。", details);
     }
     char resolved[PATH_MAX];
+    NSString *error = nil;
+    details[@"libraryBuildStatus"] = @"unverified";
+    details[@"referenceBuild"] = @"固定的 3.0.13-30 basebin 字节参考；版本名/SDK/用户上传散列不是来源认证。";
     struct stat original;
-    if (lstat(libraryPath.fileSystemRepresentation, &original) != 0 ||
-        !AbyssSwapFixTrustedMode(&original, NO) || !realpath(libraryPath.fileSystemRepresentation, resolved)) {
-        return AbyssSwapFixResult(NO, @"probe.path", @"库不存在、是符号链接、属性不可信或无法解析实际路径。", details);
+    if (lstat(libraryPath.fileSystemRepresentation, &original) != 0) {
+        AbyssSwapFixFileFailure(details, &error, @"probe.path.lstat", libraryPath, @"lstat", @"success", @"failed", errno, @"filesystem_error");
+        return AbyssSwapFixResult(NO, AbyssSwapFixFileStage(details, @"probe.path"), error, details);
+    }
+    details[@"libraryMetadata"] = AbyssSwapFixFileMetadata(&original);
+    if (!AbyssSwapFixCheckMode(&original, NO, libraryPath, @"probe.path.policy", details, &error))
+        return AbyssSwapFixResult(NO, AbyssSwapFixFileStage(details, @"probe.path"), error, details);
+    if (!realpath(libraryPath.fileSystemRepresentation, resolved)) {
+        AbyssSwapFixFileFailure(details, &error, @"probe.path.realpath", libraryPath, @"realpath", @"success", @"failed", errno, @"filesystem_error");
+        return AbyssSwapFixResult(NO, AbyssSwapFixFileStage(details, @"probe.path"), error, details);
     }
     NSString *canonical = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:resolved length:strlen(resolved)];
     NSString *directory = canonical.stringByDeletingLastPathComponent;
@@ -387,10 +477,18 @@ NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
     }
     int directoryFD = open(directory.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     struct stat directoryIdentity;
-    if (directoryFD < 0 || fstat(directoryFD, &directoryIdentity) != 0 ||
-        !AbyssSwapFixTrustedMode(&directoryIdentity, YES)) {
-        if (directoryFD >= 0) close(directoryFD);
-        return AbyssSwapFixResult(NO, @"probe.path", @"basebin 必须是 root 所有且组/其他用户不可写的真实目录。", details);
+    if (directoryFD < 0) {
+        AbyssSwapFixFileFailure(details, &error, @"probe.path.open", directory, @"open_directory", @"read-only no-follow directory FD", @"failed", errno, @"filesystem_error");
+        return AbyssSwapFixResult(NO, AbyssSwapFixFileStage(details, @"probe.path"), error, details);
+    }
+    if (fstat(directoryFD, &directoryIdentity) != 0) {
+        AbyssSwapFixFileFailure(details, &error, @"probe.path.stat", directory, @"fstat_directory", @"success", @"failed", errno, @"filesystem_error");
+        close(directoryFD);
+        return AbyssSwapFixResult(NO, AbyssSwapFixFileStage(details, @"probe.path"), error, details);
+    }
+    if (!AbyssSwapFixCheckMode(&directoryIdentity, YES, directory, @"probe.path.policy", details, &error)) {
+        close(directoryFD);
+        return AbyssSwapFixResult(NO, AbyssSwapFixFileStage(details, @"probe.path"), error, details);
     }
     // 同套 basebin 的直接/传递依赖均绑定原始字节；独立安装的 ElleKit 不冒称为同源。
     // Apple 系统依赖及可选 @rpath/CydiaSubstrate 依赖系统/越狱信任链，不在散列证明范围内。
@@ -400,22 +498,17 @@ NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
         {.fd = -1, .name = "libroothider.dylib", .hash = "5f91ba485be7f150e0f8984ba008030d3ad959e40a429fee5492d74ad0791e30"},
         {.fd = -1, .name = "libxpf.dylib", .hash = "494e007a9c6c152be106a2f78973876939bbbe1c98cd8609fba3124515ba8c29"}
     };
-    NSString *error = nil;
     @try {
         details[@"libraryPath"] = canonical;
         details[@"dependencyPolicy"] = @"主库及 libchoma/libroothider/libxpf 按官方散列校验；Apple 系统库及独立安装的可选 ElleKit/CydiaSubstrate 依赖运行环境信任链，不在同源散列证明范围。";
         details[@"pathTrustBoundary"] = @"保留文件/目录描述符，拒绝末级符号链接，前后核对 inode、属性与散列；不是对恶意 root、已被注入的进程或并发祖先目录替换的绝对防护。";
         for (size_t i = 0; i < AbyssSwapFixFileCount; i++) {
-            files[i].fd = openat(directoryFD, files[i].name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-            if (files[i].fd < 0 || fstat(files[i].fd, &files[i].identity) != 0 ||
-                !AbyssSwapFixTrustedMode(&files[i].identity, NO) ||
-                (i == 0 && (files[i].identity.st_size != 605664 ||
-                            !AbyssSwapFixSameFile(&original, &files[i].identity)))) {
-                return AbyssSwapFixResult(NO, @"probe.files", @"主库或同目录依赖缺失、可被非 root 写入、不是普通单链接文件，或打开期间被替换。", details);
-            }
+            if (!AbyssSwapFixOpenPinned(directoryFD, &files[i], i == 0 ? &original : NULL, details, &error))
+                return AbyssSwapFixResult(NO, AbyssSwapFixFileStage(details, @"probe.files"), error, details);
         }
-        if (!AbyssSwapFixVerifyPinned(directoryFD, directory, &directoryIdentity, files, &error))
-            return AbyssSwapFixResult(NO, @"probe.sha256", error, details);
+        if (!AbyssSwapFixVerifyPinned(directoryFD, directory, &directoryIdentity, files, details, &error))
+            return AbyssSwapFixResult(NO, AbyssSwapFixFileStage(details, @"probe.sha256"), error, details);
+        details[@"libraryBuildStatus"] = @"reference_match";
         details[@"sha256"] = @{
             @"libjailbreak.dylib": [NSString stringWithUTF8String:files[0].hash],
             @"libchoma.dylib": [NSString stringWithUTF8String:files[1].hash],
@@ -443,9 +536,9 @@ NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
             dlsym(AbyssSwapFixLibraryHandle, "kreadbuf"),
             dlsym(AbyssSwapFixLibraryHandle, "gSystemInfo")
         };
-        if (!AbyssSwapFixVerifyPinned(directoryFD, directory, &directoryIdentity, files, &error) ||
+        if (!AbyssSwapFixVerifyPinned(directoryFD, directory, &directoryIdentity, files, details, &error) ||
             !AbyssSwapFixLoadedImages(files, symbols, &error))
-            return AbyssSwapFixResult(NO, @"probe.loadedIdentity", error, details);
+            return AbyssSwapFixResult(NO, AbyssSwapFixFileStage(details, @"probe.loadedIdentity"), error, details);
         // dlopen 可能执行构造器，初始化前必须重新核对两种 UID。
         if (getuid() != 0 || geteuid() != 0)
             return AbyssSwapFixResult(NO, @"probe.privilege", @"加载后 UID/EUID 不再同时为 0，未调用初始化。", details);

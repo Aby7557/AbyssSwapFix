@@ -43,6 +43,12 @@ jobs:
           set -euo pipefail
           VERSION=$(python3 scripts/package_tools.py version --tag "$RELEASE_TAG")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: 文件诊断安全闸门回归（不加载目标库）
+        run: |
+          set -euo pipefail
+          mkdir -p diagnostics-build
+          xcrun --sdk macosx clang -fobjc-arc -framework Foundation scripts/AbyssSwapFixFileDiagnosticsTests.m -o diagnostics-build/AbyssSwapFixFileDiagnosticsTests
+          sudo diagnostics-build/AbyssSwapFixFileDiagnosticsTests
       - uses: actions/checkout@v4
         with:
           repository: roothide/theos

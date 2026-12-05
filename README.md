@@ -1,6 +1,6 @@
 # SwapFix 适配版 · AbyssSwapFix
 
-**1.0.2 · 作者 Ty · 仅 RootHide · 运行验证版，尚未启用扩容。**
+**1.0.3 · 作者 Ty · 仅 RootHide · 运行验证版，尚未启用扩容。**
 
 本项目是独立重写的运行验证工程，不是原作者版本升级，不复用或分发原版可执行文件、内核镜像、IPA、用户报告或设备截图。
 
@@ -27,10 +27,10 @@
 
 ## 安装与使用
 
-1. 下载**本次 CI 已验包**的 `com.abyss.swapfix_1.0.2_iphoneos-arm64e-roothide.deb`，核对同批 `SHA256SUMS`、`provenance.json` 与 `verification.json`。
+1. 下载**本次 CI 已验包**的 `com.abyss.swapfix_1.0.3_iphoneos-arm64e-roothide.deb`，核对同批 `SHA256SUMS`、`provenance.json` 与 `verification.json`。
 2. 用户自行决定是否在匹配的 RootHide 环境安装。仓库和 CI 不连接设备、不自动安装。
 3. 本包不含安装/卸载维护脚本，不主动 `killall Preferences`，不在安装时申请原语。launchd 配置 `RunAtLoad=true`、`KeepAlive=false`，启动只做基础报告；服务未加载时需用户通过已确认的越狱服务管理方式加载或在下一次正常加载 launchd 项目时启动。不要把无报告误认为已检测成功。
-4. 升级到 1.0.2 后先关闭并重新打开设置，只打开面板、复制诊断 JSON；不要立刻点击“验证内核读取”。此版只修正已定位的首个祖先目录误拒绝，后续阶段是否仍有拒绝须以新诊断确认。若后续明确需要验证，再阅读初始化风险并确认。仅打开页面/确认框不会发出请求。
+4. 升级到 1.0.3 后先关闭并重新打开设置、导出诊断；旧版磁盘报告不作为当前版结论。本版只细分文件校验诊断，不自动重试、加载未知构建或改变初始化模式。不要为了查看新消息立即点击“验证内核读取”；是否另行确认尝试须由用户决定。仅打开页面/确认框不会发出请求。
 5. 等待同 UUID 报告。失败、超时或旧报告不会自动重发。服务退出也不会由 KeepAlive 无限重启。若确需再次验证，用户须自行重启服务及设置进程并重新确认。
 6. 无服务报告也可点击“复制诊断 JSON”或“系统分享诊断 JSON”。导出明确标注 `local_diagnostic`，包含设置进程身份、实际解析目标、读取/发布阶段的路径失败证据，以及请求是否发布、结果是否未知。有效服务报告仅单列在 `serviceReport`；本地诊断不冒充 daemon 报告或检测成功。
 7. 目录安全错误不证明 daemon 未运行或初始化失败。先导出诊断，不要反复提交 UUID、修改系统目录权限或自行猜测随机 RootHide 路径。分享前检查诊断中的路径与设备信息，不将真实报告自动上传到本公开仓库。
@@ -40,6 +40,15 @@
 通信逻辑目录为 `/var/mobile/Library/Application Support/AbyssSwapFix`，经 RootHide `jbroot()` 转换。末级目录由 daemon 创建，mobile 所有、0700；请求由 mobile 写入且0600，状态由 root 写入且0644。实现执行目录 fd、`O_NOFOLLOW`、文件类型、所有者、大小和权限校验，拒绝不可信符号链接与目录替换。状态文件仅供展示，不构成授权凭据。请求 schema 与状态类型定义见 `Shared/AbyssSwapFixProtocol.h`。
 
 1.0.2 只为已确认的系统祖先 `/private/var/containers/Bundle/Application` 增加精确例外：非末级、UID/GID=33/33、目录0755且无特殊位，且必须由已打开 FD 的 `F_GETPATH` 返回该路径。解析目标、调用者 fallback、路径别名、其他 UID 33 目录均不能获得例外；真实路径获取失败则拒绝例外。既有逐段 `openat`、inode 对照、符号链接信任边界与末级规则不变，也不执行 chmod/chown。首个失败点修正不代表整个 RootHide 链路可用；下一处如有拒绝仍须读取新诊断，不预先放宽。
+
+### 文件校验诊断（1.0.3）
+
+- `probe.files.open/stat/policy/identity/size/recheck` 分开报告打开、取属性、类型/所有者/可写位/单链接/大小边界、FD/路径身份和参考大小失败；路径和散列失败另有 `probe.path.*`、`probe.sha256.*` 阶段。
+- `probe.details.fileDiagnostic` 含 `stage/object/check/expected/observed/errno/errnoMessage/classification`；系统调用记录现场 errno，策略/比较拒绝为 0。`libraryMetadata` 与散列成功后的 `fileEvidence` 保留实际 stat、预期/实测 SHA-256、读取字节数和上限。检查止于首个失败，不宣称后续检查通过。
+- 主库不等于参考大小 605664 字节时，只有原有 root 所有、无组/其他可写、普通单链接、1..32 MiB 和初始 FD 身份核对通过，才在同一 FD 上做有界散列并前后复核。之后仍无条件返回失败，不进入 `dlopen` 或 init。大小边界外不做散列；散列期间 I/O 或身份失败优先记录真实故障，不伪造有效摘要。
+- 大小或 SHA-256 与固定参考不匹配显示 `libraryBuildStatus=unknown_build`；它只表示未匹配已绑定参考，不认定损坏、恶意或官方身份，不把 App 版本名、SDK、UUID 或上传散列作为来源认证。现有四库散列不变，没有新增白名单。
+- 既有面板失败消息直接显示对象、检查、预期/实测及 errno，完整结构保留在导出的 `serviceReport.probe.details`。无需新 UI 页面或协议 schema。单次 probe、加载前后 FD/路径/散列复核和原有初始化调用保持不变。
+- 远端 `AbyssSwapFixFileDiagnosticsTests.m` 使用同一份生产文件校验函数与临时普通文件/合成 stat，覆盖大小、散列、权限、打开失败、符号链接和替换拒绝；不调用 Probe、目标库或 init。模拟器另验证 unknown_build 失败消息和导出证据；不新增截图。
 
 ## 构建与远端验收
 
@@ -74,7 +83,7 @@ python3 scripts/package_tools.py verify --output artifacts/roothide
 
 成功任务上传 `packages-roothide`：DEB、绑定当前 HEAD 的源码 ZIP、UIKit 截图/报告 ZIP、SHA256SUMS、provenance.json、verification.json。失败也尽可能上传 `ui-evidence` 与模拟器日志。发布任务重新校验完整工件清单、每个 SHA256 和当前源码提交，不拼接其他构建的旧产物。
 
-目前测试状态以**对应提交的 Actions 结果**为准；本文没有预先声明构建或真机已通过。验收后仍需人工查看小屏、横屏、大字体截图，并单独记录真机未测项。
+目前测试状态以**对应提交的 Actions 结果**为准；本文没有预先声明构建或真机已通过。保留既有远端自动 UI 断言与截图工件；本轮不要求人工查看截图，不新增截图流程。真机未测项单独记录。
 
 ## 公开来源
 

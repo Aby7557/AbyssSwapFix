@@ -100,11 +100,16 @@ def inspect(deb):
             loads=run('xcrun','otool','-L',str(path)).decode()
             need('libroothide' in loads,'missing RootHide dynamic linkage')
             need('MobileSubstrate' not in loads and 'libsubstrate' not in loads,'injection linkage forbidden')
-            signature=run('ldid','-e',str(path))
-            if name==DAEMON:
-                ent=plistlib.loads(signature); wanted=plistlib.loads((ROOT/'entitlements.plist').read_bytes())
-                need(all(ent.get(k)==v for k,v in wanted.items()),'daemon entitlements missing')
-            binaries[name]={'arm64_subtypes':slices,'sha256':hashlib.sha256(data).hexdigest(),'load_commands':loads,'symbols':symbols}
+            entitlements={}
+            for arch in ('arm64','arm64e'):
+                thin=Path(tmp)/(Path(name).name+'-'+arch)
+                run('xcrun','lipo',str(path),'-thin',arch,'-output',str(thin))
+                signature=run('ldid','-e',str(thin))
+                if name==DAEMON:
+                    ent=plistlib.loads(signature); wanted=plistlib.loads((ROOT/'entitlements.plist').read_bytes())
+                    need(all(ent.get(k)==v for k,v in wanted.items()),'daemon entitlements missing: '+arch)
+                    entitlements[arch]=ent
+            binaries[name]={'arm64_subtypes':slices,'sha256':hashlib.sha256(data).hexdigest(),'load_commands':loads,'symbols':symbols,'entitlements_by_arch':entitlements}
     return {'schema':1,'passed':True,'package':actual,'paths':sorted(files),'binaries':binaries,'launchd':launch,'no_injection':True,'no_kernel_write_symbols':True,'installation_tested':False}
 
 def checksums(folder):

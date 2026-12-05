@@ -190,10 +190,10 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
 - (NSArray<NSArray<NSDictionary *> *> *)AbyssSwapFixRows {
     NSDictionary *titles = @{@"idle": @"尚未提交验证", @"pending": @"等待 / 正在验证", @"failure": @"未完成 / 验证失败", @"success": @"本次读取验证成功（报告）"};
     NSString *stateTitle = titles[self.AbyssSwapFixDisplayState ?: @"idle"] ?: @"状态未知";
-    if([self.AbyssSwapFixReport[@"probe"][@"stage"] isEqual:@"policy.complete"] && [self.AbyssSwapFixDisplayState isEqual:@"success"]) stateTitle=@"策略操作完成（非扩容证明）";
     NSDictionary *basicReport = [self.AbyssSwapFixReport[@"basic"] isKindOfClass:NSDictionary.class] ? self.AbyssSwapFixReport[@"basic"] : nil;
     NSString *basic = basicReport[@"message"] ?: @"尚无可用基础报告。";
     NSDictionary *probe = [self.AbyssSwapFixReport[@"probe"] isKindOfClass:NSDictionary.class] ? self.AbyssSwapFixReport[@"probe"] : nil;
+    if([probe[@"stage"] isEqual:@"policy.complete"] && [self.AbyssSwapFixDisplayState isEqual:@"success"]) stateTitle=@"策略操作完成（非扩容证明）";
     NSDictionary *probeDetails = [probe[@"details"] isKindOfClass:NSDictionary.class] ? probe[@"details"] : nil;
     NSDictionary *profile = [probeDetails[@"localBuildProfile"] isKindOfClass:NSDictionary.class] ? probeDetails[@"localBuildProfile"] : nil;
     NSString *profileSummary = @"本地构建内容档案：尚未检查\n来源：未认证；服务端运行身份：未验证\n初始化：未授权；未加载、未尝试。";

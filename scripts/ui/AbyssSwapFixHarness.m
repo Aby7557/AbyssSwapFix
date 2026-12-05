@@ -213,6 +213,9 @@ static void AbyssSwapFixTestAncestorPolicy(void) {
         AbyssSwapFixCheck(point>30,@"大字体trait未改变实际标签字号");
         AbyssSwapFixCheck([self.panel.traitCollection.preferredContentSizeCategory isEqualToString:UIContentSizeCategoryAccessibilityExtraExtraExtraLarge],@"面板trait不匹配");
     } else AbyssSwapFixCheck(point>=16 && point<=22,@"默认字号异常");
+    NSMutableDictionary *basicOnly=[AbyssSwapFixFixture(@"idle",nil) mutableCopy];basicOnly[@"probe"]=NSNull.null;
+    [self.panel AbyssSwapFixInjectStatusForTesting:basicOnly activeRequestID:nil];
+    AbyssSwapFixCheck([[self AbyssSwapFixStateTitle] containsString:@"尚未提交"],@"真实基础报告的空probe必须安全展示");
     [self.panel AbyssSwapFixInjectStatusForTesting:AbyssSwapFixFixture(@"success",old) activeRequestID:nil];
     AbyssSwapFixCheck([[self AbyssSwapFixStateTitle] containsString:@"尚未提交"],@"历史成功报告不应变成本次成功");
     [self.panel AbyssSwapFixInjectStatusForTesting:AbyssSwapFixFixture(@"success",old) activeRequestID:request];

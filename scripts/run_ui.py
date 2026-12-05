@@ -15,6 +15,7 @@ def run(*args, env=None, timeout=180):
     if p.returncode: raise RuntimeError(f'{args[0]} exit={p.returncode}: '+p.stderr.decode(errors='replace'))
     return p.stdout.decode().strip()
 
+bundle_version=plistlib.loads((ROOT/'Prefs/Resources/Info.plist').read_bytes())['CFBundleShortVersionString']
 commit=run('git','-C',str(ROOT),'rev-parse','HEAD')
 if commit!=os.environ['GITHUB_SHA']: raise RuntimeError('UI source SHA mismatch')
 sdk=run('xcrun','--sdk','iphonesimulator','--show-sdk-path')
@@ -34,7 +35,7 @@ for scenario in scenarios:
     device=None
     try:
         orientation='UIInterfaceOrientationLandscapeLeft' if scenario=='landscape' else 'UIInterfaceOrientationPortrait'
-        info={'CFBundleExecutable':'AbyssSwapFixUI','CFBundleIdentifier':identifier,'CFBundleName':'SwapFix UI 验收','CFBundlePackageType':'APPL','CFBundleVersion':'1.0.4','CFBundleShortVersionString':'1.0.4','MinimumOSVersion':'16.0','LSRequiresIPhoneOS':True,'UIDeviceFamily':[1],'UILaunchScreen':{},'UIRequiresFullScreen':True,'UIInterfaceOrientation':orientation,'UISupportedInterfaceOrientations':[orientation]}
+        info={'CFBundleExecutable':'AbyssSwapFixUI','CFBundleIdentifier':identifier,'CFBundleName':'SwapFix UI 验收','CFBundlePackageType':'APPL','CFBundleVersion':bundle_version,'CFBundleShortVersionString':bundle_version,'MinimumOSVersion':'16.0','LSRequiresIPhoneOS':True,'UIDeviceFamily':[1],'UILaunchScreen':{},'UIRequiresFullScreen':True,'UIInterfaceOrientation':orientation,'UISupportedInterfaceOrientations':[orientation]}
         (app/'Info.plist').write_bytes(plistlib.dumps(info))
         run('codesign','--force','--sign','-',str(app))
         device=run('xcrun','simctl','create','AbyssSwapFix-'+scenario+'-'+uuid.uuid4().hex[:8],types[0]['identifier'],runtimes[0]['identifier'])

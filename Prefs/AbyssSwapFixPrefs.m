@@ -189,7 +189,19 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
 - (NSArray<NSArray<NSDictionary *> *> *)AbyssSwapFixRows {
     NSDictionary *titles = @{@"idle": @"尚未提交验证", @"pending": @"等待 / 正在验证", @"failure": @"未完成 / 验证失败", @"success": @"本次读取验证成功（报告）"};
     NSString *stateTitle = titles[self.AbyssSwapFixDisplayState ?: @"idle"] ?: @"状态未知";
-    NSString *basic = self.AbyssSwapFixReport[@"basic"][@"message"] ?: @"尚无可用基础报告。";
+    NSDictionary *basicReport = [self.AbyssSwapFixReport[@"basic"] isKindOfClass:NSDictionary.class] ? self.AbyssSwapFixReport[@"basic"] : nil;
+    NSString *basic = basicReport[@"message"] ?: @"尚无可用基础报告。";
+    NSDictionary *probe = [self.AbyssSwapFixReport[@"probe"] isKindOfClass:NSDictionary.class] ? self.AbyssSwapFixReport[@"probe"] : nil;
+    NSDictionary *probeDetails = [probe[@"details"] isKindOfClass:NSDictionary.class] ? probe[@"details"] : nil;
+    NSDictionary *profile = [probeDetails[@"localBuildProfile"] isKindOfClass:NSDictionary.class] ? probeDetails[@"localBuildProfile"] : nil;
+    NSString *profileSummary = @"本地构建内容档案：尚未检查\n来源：未认证；服务端运行身份：未验证\n初始化：未授权；未加载、未尝试。";
+    if (profile) {
+        BOOL matched = [profile[@"profileMatched"] boolValue];
+        BOOL primaryMatched = [profile[@"primaryContentMatch"] boolValue];
+        NSString *content = matched ? @"四库部署内容精确匹配（仅内容身份）" :
+            (primaryMatched ? @"主库候选匹配；完整四库档案未匹配或未完成" : @"档案内容不匹配或证据不完整");
+        profileSummary = [NSString stringWithFormat:@"本地构建内容：%@\n来源：未知、未认证\n服务端运行身份：未验证\n初始化：未授权；libraryLoaded=false、initAttempted=false。", content];
+    }
     NSString *request = self.AbyssSwapFixActiveRequestID ?: @"未提交";
     NSString *version = [[NSBundle bundleForClass:self.class] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     if (![version isKindOfClass:NSString.class] || !version.length) version = AbyssSwapFixVersion;
@@ -198,9 +210,10 @@ static NSMutableDictionary *AbyssSwapFixLocalObservation(NSString *operation) {
     };
     return @[
         @[@{@"title": @"运行验证版，尚未启用扩容", @"detail": @"本版只采集基础信息，并在明确确认后验证内核读取。不写入 swap、freezer 或 Jetsam，不提供无效的容量开关。"},
-          @{@"title": @"仅面向指定环境", @"detail": @"RootHide · iPhone16,2\niOS 构建 21D61\n官方 3.0.13-30 basebin libjailbreak.dylib\n其他设备、系统或库版本不在本次适配范围。"}],
+          @{@"title": @"仅面向指定环境", @"detail": @"RootHide · iPhone16,2\niOS 构建 21D61\n3.0.13-30 basebin 内容档案；来源状态单独核验\n其他设备、系统或库版本不在本次适配范围。"}],
         @[@{@"title": stateTitle, @"detail": limited(self.AbyssSwapFixDisplayMessage ?: @"正在读取报告。")},
-          @{@"title": @"基础报告与请求标识", @"detail": [NSString stringWithFormat:@"%@\n本次 UUID：%@\n磁盘报告仅展示，不作为授权。", limited(basic), request]}],
+          @{@"title": @"基础报告与请求标识", @"detail": [NSString stringWithFormat:@"%@\n本次 UUID：%@\n磁盘报告仅展示，不作为授权。", limited(basic), request]},
+          @{@"title": @"本地构建与运行身份", @"detail": profileSummary}],
         @[@{@"title": @"验证内核读取", @"detail": @"需再次明确确认。每个服务进程仅尝试一次；仅打开页面不会触发。", @"action": @"probe"},
           @{ @"title": @"复制诊断 JSON", @"detail": @"无服务报告也可导出本地诊断；不是 daemon 报告，不表示验证成功。", @"action": @"copy"},
           @{ @"title": @"系统分享诊断 JSON", @"detail": @"本地诊断与服务报告（如有）分开标注。分享前请检查实际路径、身份及设备信息。", @"action": @"share"}],

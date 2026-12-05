@@ -1,5 +1,13 @@
 # 更新日志
 
+## 1.0.4 · 未知来源本地构建档案诊断
+
+- 新增独立内容档案：`provenance=unknown/user_supplied`、`staticReviewed=true`、`runtimeCompatibility=unverified`、`mode=nonPTE`；补录 IPA SHA256 `c524572487dd95be167eb84afe70821c5eed07c1eff25f3388f1ebce172100ab`、basebin SHA256 `934096fce588cb3143995a5436efae1aafefeabe978f51923e7b86963281b1a6`，来源链闭合但没有官方下载/构建证明，仍不认证来源。
+- 以现有四库部署样本的完整 SHA256、大小和双架构 UUID 识别精确内容；归档 SHA 与部署 SHA 分栏，root ID/签名不做归一化。内容匹配不等于 provenance accepted，也不等于 runtime verified 或加载授权。
+- 已识别 local profile 在独立诊断阶段停止：`libraryLoaded=false`、`initializationAttempted=false`、`initializationAuthorized=false`，不调用 `dlopen`、init、映射 RPC 或内核读取；未匹配不猜测来源。官方路径与既有权限、inode、FD、哈希前后复核、32 MiB 上限硬闸继续保留。
+- 仅使用当前组件可见的公开磁盘/进程元数据；launchdhook/boomerang 磁盘摘要作为 candidate，不宣称 PID1 运行身份。无侵入接口时明确 `serverRuntimeIdentity=unverified`，不读取 PID1、不注入、不 task_for_pid、不要求重启。
+- 设置面板加入一行最小状态：本地构建已识别、来源未认证、服务端运行身份未验证、初始化未授权。保留既有远端文件夹具和 UI 自动断言，不增加截图流程。
+
 ## 1.0.3 · 文件校验诊断修正版
 
 - 将主库与依赖校验中的打开/属性读取、文件类型、所有者、可写位、单链接、大小边界、参考大小、SHA-256 和 FD/路径替换分开报告，附对象、检查、预期/实测与现场 errno。面板显示具体原因，JSON 保留结构化证据。

@@ -1,0 +1,120 @@
+{
+  "schema": 1,
+  "profileId": "abyss-swapfix-local-content-candidate-2026-11",
+  "displayName": "未知来源本地构建候选",
+  "provenance": {
+    "status": "unknown",
+    "category": "user_supplied",
+    "officiallyAuthenticated": false,
+    "sourceLink": null,
+    "note": "归档内容身份可与所给文件核对；没有来源下载链或官方构建证明。"
+  },
+  "staticReviewed": true,
+  "runtimeCompatibility": "unverified",
+  "mode": "nonPTE",
+  "sourceArchive": {
+    "ipa": {
+      "filename": "Dopamine-roothide-3.0.13-30.ipa",
+      "size": 56180639,
+      "sha256": "c524572487dd95be167eb84afe70821c5eed07c1eff25f3388f1ebce172100ab",
+      "info": {
+        "version": "3.0.13-30",
+        "sdk": "iphoneos26.5",
+        "dtXcode": "2660",
+        "dtXcodeBuild": "17F113"
+      }
+    },
+    "basebin": {
+      "size": 6215680,
+      "sha256": "934096fce588cb3143995a5436efae1aafefeabe978f51923e7b86963281b1a6",
+      "identity": "matches the previously analyzed installed-app basebin byte-for-byte"
+    }
+  },
+  "deviceScope": {
+    "machine": "iPhone16,2",
+    "board": "D84AP",
+    "osBuild": "21D61",
+    "kernelUUID": null,
+    "note": "Kernel UUID was not provided; device/build labels do not establish runtime compatibility."
+  },
+  "basebinLibraries": {
+    "libjailbreak.dylib": {
+      "archiveSize": 605552,
+      "archiveSHA256": "600c82df317959c3e64331b85885c8d90cacaa70806716b2135f92fcbb800c1e",
+      "arm64UUID": "2a31c5e7-8513-3c2d-aa28-8d892b8f5242",
+      "arm64eUUID": "9806ecb9-ea3d-33c3-92b6-d412536bfdbd",
+      "deployedSize": 605552,
+      "deployedSHA256": "9e3fa506b4c25501cba0e7c24cf3185bf72c4b39dd0d32c45ea7d95e777e070e",
+      "deployedArm64UUID": "2a31c5e7-8513-3c2d-aa28-8d892b8f5242",
+      "deployedArm64eUUID": "9806ecb9-ea3d-33c3-92b6-d412536bfdbd",
+      "deploymentEvidence": "existing 1.0.3 probe and abi-metadata/ipa-binding device sample; exact whole-file SHA/size and UUIDs; content only"
+    },
+    "libchoma.dylib": {
+      "archiveSize": 404960,
+      "archiveSHA256": "c90794191be80346f310d3b17c11c0694b76f5e26bdbe4bbaf9369edccb0b5ab",
+      "arm64UUID": "be6f6819-ee8d-3d3f-9391-e1379c3fce99",
+      "arm64eUUID": "5c5a8058-7f1d-37d1-b48f-0ac7510b25c6",
+      "deployedSize": 404960,
+      "deployedSHA256": "4db3ec4ffa96ae8d915aaff83385b8c22c716c49decf3526de5f1d6ff5ad41cb",
+      "deployedArm64UUID": "be6f6819-ee8d-3d3f-9391-e1379c3fce99",
+      "deployedArm64eUUID": "5c5a8058-7f1d-37d1-b48f-0ac7510b25c6",
+      "deploymentEvidence": "existing abi-metadata/ipa-binding device sample; exact whole-file SHA and size; content only"
+    },
+    "libroothider.dylib": {
+      "archiveSize": 544240,
+      "archiveSHA256": "9fc359f5b586a4acba12165ae0cfb2f38071605a9087595770ff1ca8a6c8cb06",
+      "arm64UUID": "b6411efb-4fd4-3d3b-a9cc-ee8464e39a6a",
+      "deployedSize": 544240,
+      "deployedSHA256": "72aa5e4c437349adfa7db8160f699fc384626da5a0520f5ffa8a8602e0640bb2",
+      "deployedArm64UUID": "b6411efb-4fd4-3d3b-a9cc-ee8464e39a6a",
+      "deployedArm64eUUID": "5dd17ae9-6d0e-35ee-a71a-99d592656d24",
+      "deploymentEvidence": "existing abi-metadata/ipa-binding device sample; exact whole-file SHA and size; content only"
+    },
+    "libxpf.dylib": {
+      "archiveSize": 457680,
+      "archiveSHA256": "90ea376b47f13affc7f9a627e8f656a5de145d20828fc14f2da1a4cf367eee20",
+      "arm64UUID": "86c156e8-dc2f-315e-9e96-bde2d6eebbb4",
+      "deployedSize": 457680,
+      "deployedSHA256": "0f5268808906918a7f8a649bfcb5c5877fd54543d267350453fabcdb948c8b71",
+      "deployedArm64UUID": "86c156e8-dc2f-315e-9e96-bde2d6eebbb4",
+      "deployedArm64eUUID": "c1b89ed1-6158-371d-8268-25087cd3eb53",
+      "deploymentEvidence": "existing abi-metadata/ipa-binding device sample; exact whole-file SHA and size; content only"
+    }
+  },
+  "profileMatchPolicy": {
+    "deploymentFingerprintsComplete": true,
+    "deploymentFingerprintCount": 4,
+    "completeContentMatchRequiresAllFourDeploymentSHA256AndSizes": true,
+    "primaryDeploymentSHA256IsContentEvidenceOnly": true,
+    "archiveSHA256IsNeverLabeledAsDeploymentSHA256": true,
+    "noRootIdOrSignatureNormalization": true,
+    "contentMatchDoesNotAcceptProvenance": true,
+    "contentMatchDoesNotVerifyServerRuntimeIdentity": true,
+    "contentMatchDoesNotAuthorizeLibraryLoadOrInitialization": true
+  },
+  "serverDiskCandidates": {
+    "runtimeServerIdentity": "unverified",
+    "runtimeIdentityReason": "Public dyld image enumeration is confined to this process; no read-only public API available to this component proves another process's loaded image UUID. No PID1 introspection or primitive RPC is used.",
+    "archiveFiles": {
+      "launchdhook.dylib": {
+        "archiveSize": 333872,
+        "archiveSHA256": "fb4056d499401cb15444643023b573f10679d3718dde860ac44edca004b928c7",
+        "arm64UUID": "062436b3-205f-3f39-9ba0-fc8e2ee2934b",
+        "arm64eUUID": "72574507-a6ff-3589-b11f-112967ea5c97"
+      },
+      "boomerang": {
+        "archiveSize": 136896,
+        "archiveSHA256": "f1347acfd5cc9acc03b04db6c5a61ad57576f86139a1a9db78f50b326aa55a64",
+        "arm64UUID": "c1efa61d-82c8-3a74-8eb8-4e6ba5c91564",
+        "arm64eUUID": "6cd360c8-46d0-31ec-89cb-c058efb8b7fd"
+      }
+    }
+  },
+  "operation": {
+    "libraryLoaded": false,
+    "initializationAttempted": false,
+    "initializationAuthorized": false,
+    "rpcMappingAttempted": false,
+    "kernelReadAttempted": false
+  }
+}

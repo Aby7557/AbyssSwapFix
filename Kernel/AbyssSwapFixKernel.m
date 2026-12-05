@@ -52,8 +52,41 @@ typedef struct {
     struct stat identity;
     const char *name;
     const char *hash;
+    const char *hashKind;
 } AbyssSwapFixPinnedFile;
 enum { AbyssSwapFixFileCount = 4, AbyssSwapFixSymbolCount = 3 };
+
+// 已知主库部署文件的完整散列只用于内容候选识别；不授予来源信任或加载资格。
+static NSString * const AbyssSwapFixLocalProfileID = @"abyss-swapfix-local-content-candidate-2026-11";
+static const uint64_t AbyssSwapFixLocalMainSize = UINT64_C(605552);
+static const char *AbyssSwapFixLocalMainSHA256 = "9e3fa506b4c25501cba0e7c24cf3185bf72c4b39dd0d32c45ea7d95e777e070e";
+typedef struct {
+    const char *name;
+    uint64_t archiveSize;
+    const char *archiveSHA256;
+    const char *arm64UUID;
+    const char *arm64eUUID;
+    uint64_t deploymentSize;
+    const char *deploymentSHA256;
+} AbyssSwapFixLocalArchiveFile;
+static const AbyssSwapFixLocalArchiveFile AbyssSwapFixLocalDependencies[] = {
+    {"libchoma.dylib", UINT64_C(404960), "c90794191be80346f310d3b17c11c0694b76f5e26bdbe4bbaf9369edccb0b5ab", "be6f6819-ee8d-3d3f-9391-e1379c3fce99", "5c5a8058-7f1d-37d1-b48f-0ac7510b25c6", UINT64_C(404960), "4db3ec4ffa96ae8d915aaff83385b8c22c716c49decf3526de5f1d6ff5ad41cb"},
+    {"libroothider.dylib", UINT64_C(544240), "9fc359f5b586a4acba12165ae0cfb2f38071605a9087595770ff1ca8a6c8cb06", "b6411efb-4fd4-3d3b-a9cc-ee8464e39a6a", "5dd17ae9-6d0e-35ee-a71a-99d592656d24", UINT64_C(544240), "72aa5e4c437349adfa7db8160f699fc384626da5a0520f5ffa8a8602e0640bb2"},
+    {"libxpf.dylib", UINT64_C(457680), "90ea376b47f13affc7f9a627e8f656a5de145d20828fc14f2da1a4cf367eee20", "86c156e8-dc2f-315e-9e96-bde2d6eebbb4", "c1b89ed1-6158-371d-8268-25087cd3eb53", UINT64_C(457680), "0f5268808906918a7f8a649bfcb5c5877fd54543d267350453fabcdb948c8b71"}
+};
+static NSDictionary *AbyssSwapFixLocalProfileDisposition(BOOL exactContentMatch) {
+    // 内容档案命中只回答“是不是这组字节”；永远不转成来源接受或加载/初始化许可。
+    return @{@"profileMatched": @(exactContentMatch), @"contentMatch": @(exactContentMatch),
+        @"provenance": @{@"status": @"unknown", @"category": @"user_supplied", @"accepted": @NO},
+        @"provenanceAccepted": @NO, @"runtimeCompatibility": @"unverified",
+        @"serverRuntimeIdentity": @"unverified", @"serverRuntimeIdentityVerified": @NO,
+        @"libraryLoaded": @NO, @"initializationAuthorized": @NO,
+        @"initializationAttempted": @NO, @"loadAuthorized": @NO};
+}
+static const AbyssSwapFixLocalArchiveFile AbyssSwapFixLocalServerCandidates[] = {
+    {"launchdhook.dylib", UINT64_C(333872), "fb4056d499401cb15444643023b573f10679d3718dde860ac44edca004b928c7", "062436b3-205f-3f39-9ba0-fc8e2ee2934b", "72574507-a6ff-3589-b11f-112967ea5c97", 0, NULL},
+    {"boomerang", UINT64_C(136896), "f1347acfd5cc9acc03b04db6c5a61ad57576f86139a1a9db78f50b326aa55a64", "c1efa61d-82c8-3a74-8eb8-4e6ba5c91564", "6cd360c8-46d0-31ec-89cb-c058efb8b7fd", 0, NULL}
+};
 
 static NSString *AbyssSwapFixHex(uint64_t value) {
     return [NSString stringWithFormat:@"0x%016llx", (unsigned long long)value];
@@ -97,6 +130,8 @@ NSDictionary *AbyssSwapFixCollectBasic(void) {
         @"expectedKernelUUID": AbyssSwapFixKernelUUID,
         @"uid": @(getuid()), @"euid": @(geteuid()), @"probePerformed": @NO,
         @"kernelReadVerified": @NO, @"expansionEnabled": @NO,
+        @"serverRuntimeIdentity": @"unverified",
+        @"serverRuntimeIdentityReason": @"公开 dyld 映像枚举仅覆盖当前进程，不能据此证明 PID 1 已加载服务映像或其 UUID；未进行 PID 1 读取或原语 RPC。",
         @"notice": AbyssSwapFixNotice
     } mutableCopy];
     if (!machine || !build)
@@ -203,7 +238,8 @@ static BOOL AbyssSwapFixHash(AbyssSwapFixPinnedFile *file, NSMutableDictionary *
     hex[sizeof(hex) - 1] = 0;
     NSMutableDictionary *evidence = details[@"fileEvidence"];
     if (!evidence) { evidence = [NSMutableDictionary dictionary]; details[@"fileEvidence"] = evidence; }
-    evidence[object] = @{@"metadata": AbyssSwapFixFileMetadata(&after), @"expectedSHA256": [NSString stringWithUTF8String:file->hash],
+    evidence[object] = @{ @"metadata": AbyssSwapFixFileMetadata(&after), @"expectedSHA256": [NSString stringWithUTF8String:file->hash],
+        @"expectedSHA256Kind": file->hashKind ? [NSString stringWithUTF8String:file->hashKind] : @"pinned_reference",
         @"observedSHA256": [NSString stringWithUTF8String:hex], @"hashedBytes": @(offset), @"hashLimitBytes": @(32 * 1024 * 1024),
         @"identityVerified": @YES, @"referenceMatch": @(strcmp(hex, file->hash) == 0)};
     if (requireMatch && strcmp(hex, file->hash) != 0)
@@ -211,6 +247,244 @@ static BOOL AbyssSwapFixHash(AbyssSwapFixPinnedFile *file, NSMutableDictionary *
             [NSString stringWithUTF8String:file->hash], [NSString stringWithUTF8String:hex], 0, @"unknown_build");
     return YES;
 }
+
+static NSDictionary *AbyssSwapFixCollectLocalArchiveFile(int directoryFD,
+    const AbyssSwapFixLocalArchiveFile *expected) {
+    NSString *name = [NSString stringWithUTF8String:expected->name];
+    NSMutableDictionary *fileDetails = NSMutableDictionary.dictionary;
+    NSString *error = nil;
+    const char *expectedSHA256 = expected->deploymentSHA256 ? expected->deploymentSHA256 : expected->archiveSHA256;
+    const char *hashKind = expected->deploymentSHA256 ? "deployed_sample_content_only" : "source_archive_only";
+    AbyssSwapFixPinnedFile file = {.fd = -1, .name = expected->name,
+        .hash = expectedSHA256, .hashKind = hashKind};
+    file.fd = openat(directoryFD, file.name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (file.fd < 0) {
+        int code = errno;
+        return @{ @"name": name, @"checked": @NO,
+            @"archiveSHA256": [NSString stringWithUTF8String:expected->archiveSHA256], @"archiveSize": @(expected->archiveSize),
+            @"deploymentSHA256": expected->deploymentSHA256 ? [NSString stringWithUTF8String:expected->deploymentSHA256] : (id)NSNull.null,
+            @"deploymentSize": expected->deploymentSHA256 ? @(expected->deploymentSize) : (id)NSNull.null,
+            @"error": @{ @"stage": @"probe.localProfile.file.open", @"errno": @(code),
+                @"message": [NSString stringWithFormat:@"openat 失败（errno %d）。", code] } };
+    }
+    BOOL ok = fstat(file.fd, &file.identity) == 0;
+    int statError = ok ? 0 : errno;
+    if (!ok) {
+        fileDetails[@"fileDiagnostic"] = @{ @"stage": @"probe.localProfile.file.stat", @"object": name,
+            @"check": @"fstat", @"expected": @"success", @"observed": @"failed", @"errno": @(statError) };
+        error = @"读取文件元数据失败。";
+    } else if (!AbyssSwapFixCheckMode(&file.identity, NO, name, @"probe.localProfile.file.policy", fileDetails, &error)) {
+        // CheckMode 已保留现场策略诊断；此档案散列不能替代权限和类型验证。
+    } else if (!AbyssSwapFixHash(&file, fileDetails, NO, &error)) {
+        // 散列失败时保留首个具体阶段并停止后续文件检查。
+    } else {
+        struct stat named;
+        if (fstatat(directoryFD, file.name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
+            int code = errno;
+            AbyssSwapFixFileFailure(fileDetails, &error, @"probe.localProfile.file.recheck", name,
+                @"fstatat", @"same regular file", @"failed", code, @"filesystem_error");
+        } else if (!AbyssSwapFixSameFile(&file.identity, &named)) {
+            AbyssSwapFixFileFailure(fileDetails, &error, @"probe.localProfile.file.recheck", name,
+                @"path_identity", AbyssSwapFixFileMetadata(&file.identity), AbyssSwapFixFileMetadata(&named),
+                0, @"identity_changed");
+        }
+    }
+    close(file.fd);
+    NSDictionary *evidence = fileDetails[@"fileEvidence"][name];
+    if (error || !evidence) {
+        return @{ @"name": name, @"checked": @NO,
+            @"archiveSHA256": [NSString stringWithUTF8String:expected->archiveSHA256], @"archiveSize": @(expected->archiveSize),
+            @"deploymentSHA256": expected->deploymentSHA256 ? [NSString stringWithUTF8String:expected->deploymentSHA256] : (id)NSNull.null,
+            @"deploymentSize": expected->deploymentSHA256 ? @(expected->deploymentSize) : (id)NSNull.null,
+            @"diagnostic": fileDetails[@"fileDiagnostic"] ?: (id)NSNull.null,
+            @"error": error ?: @"未生成完整文件证据。" };
+    }
+    NSString *observed = evidence[@"observedSHA256"];
+    uint64_t observedSize = [evidence[@"metadata"][@"size"] unsignedLongLongValue];
+    BOOL sameArchiveBytes = [observed isEqualToString:[NSString stringWithUTF8String:expected->archiveSHA256]];
+    BOOL deploymentDigestKnown = expected->deploymentSHA256 != NULL;
+    BOOL deploymentSizeMatch = deploymentDigestKnown && observedSize == expected->deploymentSize;
+    BOOL deploymentHashMatch = deploymentDigestKnown &&
+        [observed isEqualToString:[NSString stringWithUTF8String:expected->deploymentSHA256]];
+    return @{ @"name": name, @"checked": @YES,
+        @"metadata": evidence[@"metadata"], @"observedDiskSHA256": observed, @"observedDiskSize": @(observedSize),
+        @"archiveSHA256": [NSString stringWithUTF8String:expected->archiveSHA256], @"archiveSize": @(expected->archiveSize),
+        @"archiveByteMatch": @(sameArchiveBytes), @"archiveSizeMatch": @(observedSize == expected->archiveSize),
+        @"deploymentSHA256": deploymentDigestKnown ? [NSString stringWithUTF8String:expected->deploymentSHA256] : (id)NSNull.null,
+        @"deploymentSize": deploymentDigestKnown ? @(expected->deploymentSize) : (id)NSNull.null,
+        @"deploymentHashMatch": deploymentDigestKnown ? @(deploymentHashMatch) : (id)NSNull.null,
+        @"deploymentSizeMatch": deploymentDigestKnown ? @(deploymentSizeMatch) : (id)NSNull.null,
+        @"deploymentContentMatch": deploymentDigestKnown ? @(deploymentHashMatch && deploymentSizeMatch) : (id)NSNull.null,
+        @"knownSliceUUIDs": @{ @"arm64": [NSString stringWithUTF8String:expected->arm64UUID],
+            @"arm64e": [NSString stringWithUTF8String:expected->arm64eUUID] },
+        @"hashRole": deploymentDigestKnown ? @"deployment_sample_reference_content_only" : @"archive_reference_candidate_only" };
+}
+
+static BOOL AbyssSwapFixLocalDirectoryStable(int directoryFD, NSString *directory,
+    const struct stat *identity, NSDictionary **diagnostic) {
+    struct stat opened, named;
+    if (fstat(directoryFD, &opened) != 0) {
+        int code = errno;
+        if (diagnostic) *diagnostic = @{ @"check": @"directory_fstat", @"errno": @(code) };
+        return NO;
+    }
+    if (lstat(directory.fileSystemRepresentation, &named) != 0) {
+        int code = errno;
+        if (diagnostic) *diagnostic = @{ @"check": @"directory_lstat", @"errno": @(code) };
+        return NO;
+    }
+    if (!AbyssSwapFixSameFile(identity, &opened) || !AbyssSwapFixSameFile(identity, &named)) {
+        if (diagnostic) *diagnostic = @{ @"check": @"directory_identity", @"errno": @0,
+            @"expected": AbyssSwapFixFileMetadata(identity), @"opened": AbyssSwapFixFileMetadata(&opened),
+            @"named": AbyssSwapFixFileMetadata(&named) };
+        return NO;
+    }
+    return YES;
+}
+
+static void AbyssSwapFixCollectLocalProfileEvidence(int directoryFD, NSString *directory,
+    const struct stat *directoryIdentity, AbyssSwapFixPinnedFile files[AbyssSwapFixFileCount],
+    NSMutableDictionary *details) {
+    NSMutableArray *libraryEvidence = [NSMutableArray array];
+    NSMutableArray *serverEvidence = [NSMutableArray array];
+    NSMutableArray *librariesNotChecked = [NSMutableArray array];
+    NSMutableArray *serverNotChecked = [NSMutableArray array];
+    for (size_t i = 0; i < sizeof(AbyssSwapFixLocalServerCandidates) / sizeof(AbyssSwapFixLocalServerCandidates[0]); i++)
+        [serverNotChecked addObject:[NSString stringWithUTF8String:AbyssSwapFixLocalServerCandidates[i].name]];
+    NSDictionary *libraryScanIssue = nil;
+    NSDictionary *serverScanIssue = nil;
+    NSString *primaryError = nil;
+    BOOL primaryStable = AbyssSwapFixHash(&files[0], details, NO, &primaryError);
+    NSDictionary *primaryEvidence = details[@"fileEvidence"][@"libjailbreak.dylib"];
+    if (primaryStable) {
+        NSString *observed = primaryEvidence[@"observedSHA256"];
+        if ((uint64_t)files[0].identity.st_size != AbyssSwapFixLocalMainSize ||
+            ![observed isEqualToString:[NSString stringWithUTF8String:AbyssSwapFixLocalMainSHA256]]) {
+            AbyssSwapFixFileFailure(details, &primaryError, @"probe.localProfile.primary.recheck",
+                @"libjailbreak.dylib", @"exact_deployed_sha256", @{@"size": @(AbyssSwapFixLocalMainSize),
+                    @"sha256": [NSString stringWithUTF8String:AbyssSwapFixLocalMainSHA256]},
+                @{@"size": @(files[0].identity.st_size), @"sha256": observed ?: (id)NSNull.null}, 0, @"identity_changed");
+            primaryStable = NO;
+        } else {
+            struct stat named;
+            if (fstatat(directoryFD, files[0].name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
+                int code = errno;
+                AbyssSwapFixFileFailure(details, &primaryError, @"probe.localProfile.primary.recheck",
+                    @"libjailbreak.dylib", @"fstatat", @"same regular file", @"failed", code, @"filesystem_error");
+                primaryStable = NO;
+            } else if (!AbyssSwapFixSameFile(&files[0].identity, &named)) {
+                AbyssSwapFixFileFailure(details, &primaryError, @"probe.localProfile.primary.recheck",
+                    @"libjailbreak.dylib", @"path_identity", AbyssSwapFixFileMetadata(&files[0].identity),
+                    AbyssSwapFixFileMetadata(&named), 0, @"identity_changed");
+                primaryStable = NO;
+            }
+        }
+    }
+    primaryEvidence = details[@"fileEvidence"][@"libjailbreak.dylib"];
+    if (!primaryStable) libraryScanIssue = details[@"fileDiagnostic"] ?: @{ @"error": primaryError ?: @"主库复核失败" };
+    [libraryEvidence addObject:@{ @"name": @"libjailbreak.dylib", @"checked": @(primaryStable),
+        @"metadata": primaryEvidence[@"metadata"] ?: (id)NSNull.null,
+        @"observedDiskSHA256": primaryEvidence[@"observedSHA256"] ?: (id)NSNull.null,
+        @"archiveSHA256": @"600c82df317959c3e64331b85885c8d90cacaa70806716b2135f92fcbb800c1e",
+        @"archiveSize": @605552,
+        @"deploymentSHA256": [NSString stringWithUTF8String:AbyssSwapFixLocalMainSHA256],
+        @"deploymentSize": @(AbyssSwapFixLocalMainSize), @"deploymentHashMatch": @(primaryStable),
+        @"deploymentSizeMatch": @(primaryStable), @"deploymentContentMatch": @(primaryStable),
+        @"knownSliceUUIDs": @{ @"arm64": @"2a31c5e7-8513-3c2d-aa28-8d892b8f5242",
+            @"arm64e": @"9806ecb9-ea3d-33c3-92b6-d412536bfdbd" },
+        @"diagnostic": libraryScanIssue ?: (id)NSNull.null,
+        @"hashRole": @"deployed_sample_reference_content_only" }];
+    if (libraryScanIssue) {
+        for (size_t i = 0; i < sizeof(AbyssSwapFixLocalDependencies) / sizeof(AbyssSwapFixLocalDependencies[0]); i++)
+            [librariesNotChecked addObject:[NSString stringWithUTF8String:AbyssSwapFixLocalDependencies[i].name]];
+    }
+    BOOL allDependencyHashesMatch = YES;
+    for (size_t i = 0; !libraryScanIssue && i < sizeof(AbyssSwapFixLocalDependencies) / sizeof(AbyssSwapFixLocalDependencies[0]); i++) {
+        NSDictionary *record = AbyssSwapFixCollectLocalArchiveFile(directoryFD, &AbyssSwapFixLocalDependencies[i]);
+        [libraryEvidence addObject:record];
+        if (![record[@"checked"] boolValue]) {
+            id diagnostic = record[@"diagnostic"];
+            libraryScanIssue = diagnostic && diagnostic != NSNull.null ? diagnostic : record;
+            for (size_t j = i + 1; j < sizeof(AbyssSwapFixLocalDependencies) / sizeof(AbyssSwapFixLocalDependencies[0]); j++)
+                [librariesNotChecked addObject:[NSString stringWithUTF8String:AbyssSwapFixLocalDependencies[j].name]];
+            break;
+        }
+        if (![record[@"deploymentContentMatch"] boolValue]) {
+            allDependencyHashesMatch = NO;
+            libraryScanIssue = record;
+            for (size_t j = i + 1; j < sizeof(AbyssSwapFixLocalDependencies) / sizeof(AbyssSwapFixLocalDependencies[0]); j++)
+                [librariesNotChecked addObject:[NSString stringWithUTF8String:AbyssSwapFixLocalDependencies[j].name]];
+            break;
+        }
+    }
+    if (!libraryScanIssue) {
+        for (size_t i = 0; i < sizeof(AbyssSwapFixLocalServerCandidates) / sizeof(AbyssSwapFixLocalServerCandidates[0]); i++) {
+            NSDictionary *record = AbyssSwapFixCollectLocalArchiveFile(directoryFD, &AbyssSwapFixLocalServerCandidates[i]);
+            [serverEvidence addObject:record];
+            [serverNotChecked removeObject:[NSString stringWithUTF8String:AbyssSwapFixLocalServerCandidates[i].name]];
+            if (![record[@"checked"] boolValue]) {
+                id diagnostic = record[@"diagnostic"];
+                serverScanIssue = diagnostic && diagnostic != NSNull.null ? diagnostic : record;
+                for (size_t j = i + 1; j < sizeof(AbyssSwapFixLocalServerCandidates) / sizeof(AbyssSwapFixLocalServerCandidates[0]); j++)
+                    [serverNotChecked addObject:[NSString stringWithUTF8String:AbyssSwapFixLocalServerCandidates[j].name]];
+                break;
+            }
+        }
+    }
+    NSDictionary *directoryIssue = nil;
+    BOOL directoryStable = AbyssSwapFixLocalDirectoryStable(directoryFD, directory, directoryIdentity, &directoryIssue);
+    BOOL libraryEvidenceComplete = [libraryEvidence count] == AbyssSwapFixFileCount && !libraryScanIssue && directoryStable;
+    BOOL contentMatch = libraryEvidenceComplete && allDependencyHashesMatch;
+    NSString *scanIssue = libraryScanIssue ? @"library" : (serverScanIssue ? @"server_disk_candidate" : nil);
+    NSMutableDictionary *profile = [@{
+        @"profileId": AbyssSwapFixLocalProfileID,
+        @"profileMatched": @(contentMatch),
+        @"profileCompleteness": contentMatch ? @"all_four_deployed_library_hashes_match" : @"incomplete_or_mismatched; see checked evidence and remainingChecksNotRun",
+        @"primaryContentMatch": @YES,
+        @"provenance": @{ @"status": @"unknown", @"category": @"user_supplied", @"accepted": @NO },
+        @"staticReviewed": @YES,
+        @"runtimeCompatibility": @"unverified",
+        @"mode": @"nonPTE",
+        @"sourceIPA": @{ @"filename": @"Dopamine-roothide-3.0.13-30.ipa", @"size": @56180639,
+            @"sha256": @"c524572487dd95be167eb84afe70821c5eed07c1eff25f3388f1ebce172100ab",
+            @"sdk": @"iphoneos26.5", @"dtXcode": @"2660", @"dtXcodeBuild": @"17F113" },
+        @"sourceBasebin": @{ @"size": @6215680,
+            @"sha256": @"934096fce588cb3143995a5436efae1aafefeabe978f51923e7b86963281b1a6",
+            @"matchesPreviouslyAnalyzedInstalledAppBasebin": @YES },
+        @"initializationAuthorized": @NO,
+        @"libraryLoaded": @NO,
+        @"initializationAttempted": @NO,
+        @"serverRuntimeIdentity": @"unverified",
+        @"serverRuntimeIdentityReason": @"公开 dyld 映像列表仅描述本进程；无可用只读公开接口可证明 PID 1 中已加载服务映像及其 UUID。未读取 PID 1、未注入、未 task_for_pid、未调用原语 RPC。",
+        @"libraryFiles": [libraryEvidence copy],
+        @"libraryEvidenceComplete": @(libraryEvidenceComplete),
+        @"librariesNotChecked": [librariesNotChecked copy],
+        @"serverDiskCandidates": [serverEvidence copy],
+        @"serverDiskEvidenceComplete": @([serverEvidence count] == sizeof(AbyssSwapFixLocalServerCandidates) / sizeof(AbyssSwapFixLocalServerCandidates[0]) && !serverScanIssue && directoryStable),
+        @"serverDiskNotChecked": [serverNotChecked copy],
+        @"serverDiskHashKind": @"source_archive_candidate_only; no deployment full hashes are available; never runtime identity",
+        @"directoryIdentityStable": @(directoryStable),
+        @"directoryDiagnostic": directoryIssue ?: (id)NSNull.null,
+        @"scanStoppedAt": libraryScanIssue ?: (serverScanIssue ?: (id)NSNull.null),
+        @"scanStoppedCategory": scanIssue ?: (id)NSNull.null,
+        @"remainingChecksNotRun": @(!directoryStable || libraryScanIssue != nil || serverScanIssue != nil),
+        @"noNormalization": @YES
+    } mutableCopy];
+    [profile addEntriesFromDictionary:AbyssSwapFixLocalProfileDisposition(contentMatch)];
+    details[@"localBuildProfile"] = [profile copy];
+    details[@"libraryBuildStatus"] = @"local_profile_candidate";
+    NSDictionary *disposition = AbyssSwapFixLocalProfileDisposition(contentMatch);
+    details[@"profileMatched"] = disposition[@"profileMatched"];
+    details[@"contentMatch"] = disposition[@"contentMatch"];
+    details[@"contentMatchScope"] = @"complete only when exact deployment-sample SHA-256 and size match for all four libraries; content does not establish provenance or runtime compatibility";
+    details[@"provenanceAccepted"] = disposition[@"provenanceAccepted"];
+    details[@"serverRuntimeIdentityVerified"] = disposition[@"serverRuntimeIdentityVerified"];
+    details[@"libraryLoaded"] = disposition[@"libraryLoaded"];
+    details[@"initializationAttempted"] = disposition[@"initializationAttempted"];
+    details[@"initializationAuthorized"] = disposition[@"initializationAuthorized"];
+    details[@"localProfileLoadAuthorized"] = disposition[@"loadAuthorized"];
+}
+
 
 static BOOL AbyssSwapFixVerifyPinned(int directoryFD, NSString *directory,
                                     const struct stat *directoryIdentity,
@@ -253,6 +527,28 @@ static BOOL AbyssSwapFixOpenPinned(int directoryFD, AbyssSwapFixPinnedFile *file
             AbyssSwapFixFileMetadata(original), AbyssSwapFixFileMetadata(&file->identity), 0, @"identity_changed");
     if (original && file->identity.st_size != 605664) {
         if (!AbyssSwapFixHash(file, details, NO, error)) return NO;
+        NSString *observed = details[@"fileEvidence"][object][@"observedSHA256"];
+        if ([object isEqualToString:@"libjailbreak.dylib"] &&
+            (uint64_t)file->identity.st_size == AbyssSwapFixLocalMainSize &&
+            [observed isEqualToString:[NSString stringWithUTF8String:AbyssSwapFixLocalMainSHA256]]) {
+            struct stat named;
+            if (fstatat(directoryFD, file->name, &named, AT_SYMLINK_NOFOLLOW) != 0)
+                return AbyssSwapFixFileFailure(details, error, @"probe.localProfile.primary.recheck", object,
+                    @"fstatat", @"same regular file", @"failed", errno, @"filesystem_error");
+            if (!AbyssSwapFixSameFile(&file->identity, &named))
+                return AbyssSwapFixFileFailure(details, error, @"probe.localProfile.primary.recheck", object,
+                    @"path_identity", AbyssSwapFixFileMetadata(&file->identity), AbyssSwapFixFileMetadata(&named),
+                    0, @"identity_changed");
+            details[@"localProfilePrimaryMatch"] = @YES;
+            details[@"libraryBuildStatus"] = @"local_profile_candidate";
+            details[@"fileDiagnostic"] = @{ @"stage": @"probe.localProfile.primary", @"object": object,
+                @"check": @"exact_deployed_sha256", @"expected": @{ @"size": @(AbyssSwapFixLocalMainSize),
+                    @"sha256": [NSString stringWithUTF8String:AbyssSwapFixLocalMainSHA256] },
+                @"observed": @{ @"size": @(file->identity.st_size), @"sha256": observed },
+                @"errno": @0, @"classification": @"content_candidate_only" };
+            if (error) *error = @"主库部署字节与本地候选档案精确匹配；只识别内容候选，不接受来源或运行兼容性，将在独立阶段停止，不加载库、不初始化。";
+            return NO;
+        }
         return AbyssSwapFixFileFailure(details, error, @"probe.files.size", object, @"reference_size", @605664,
             @(file->identity.st_size), 0, @"unknown_build");
     }
@@ -440,7 +736,13 @@ NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
     NSMutableDictionary *details = [basic[@"details"] mutableCopy];
     details[@"probePerformed"] = @YES;
     details[@"initializationAttempted"] = @NO;
+    details[@"initializationAuthorized"] = @NO;
     details[@"libraryLoaded"] = @NO;
+    details[@"profileMatched"] = @NO;
+    details[@"provenanceAccepted"] = @NO;
+    details[@"serverRuntimeIdentity"] = @"unverified";
+    details[@"serverRuntimeIdentityVerified"] = @NO;
+    details[@"serverRuntimeIdentityReason"] = basic[@"details"][@"serverRuntimeIdentityReason"] ?: @"未取得运行映像身份证据。";
     details[@"restartRequired"] = @YES;
     if (![basic[@"ok"] boolValue])
         return AbyssSwapFixResult(NO, @"probe.identity", basic[@"message"], details);
@@ -503,8 +805,21 @@ NSDictionary *AbyssSwapFixProbe(NSString *libraryPath) {
         details[@"dependencyPolicy"] = @"主库及 libchoma/libroothider/libxpf 按官方散列校验；Apple 系统库及独立安装的可选 ElleKit/CydiaSubstrate 依赖运行环境信任链，不在同源散列证明范围。";
         details[@"pathTrustBoundary"] = @"保留文件/目录描述符，拒绝末级符号链接，前后核对 inode、属性与散列；不是对恶意 root、已被注入的进程或并发祖先目录替换的绝对防护。";
         for (size_t i = 0; i < AbyssSwapFixFileCount; i++) {
-            if (!AbyssSwapFixOpenPinned(directoryFD, &files[i], i == 0 ? &original : NULL, details, &error))
+            if (!AbyssSwapFixOpenPinned(directoryFD, &files[i], i == 0 ? &original : NULL, details, &error)) {
+                if (i == 0 && [details[@"localProfilePrimaryMatch"] boolValue]) {
+                    AbyssSwapFixCollectLocalProfileEvidence(directoryFD, directory, &directoryIdentity, files, details);
+                    NSDictionary *profile = details[@"localBuildProfile"];
+                    NSDictionary *stopped = profile[@"scanStoppedAt"];
+                    BOOL stoppedAtMismatch = [stopped isKindOfClass:NSDictionary.class] &&
+                        [stopped[@"checked"] boolValue] && [stopped[@"deploymentContentMatch"] isKindOfClass:NSNumber.class] &&
+                        ![stopped[@"deploymentContentMatch"] boolValue];
+                    NSString *contentState = [profile[@"profileMatched"] boolValue] ? @"四库部署内容精确匹配（仅内容身份）" :
+                        (stoppedAtMismatch ? @"首个依赖内容不匹配，后续库已停止扫描" : @"四库内容证据未完整匹配，后续检查可能未执行");
+                    NSString *message = [NSString stringWithFormat:@"%@；来源未知、未认证；服务端运行身份未验证。独立诊断阶段停止，库未加载、初始化未授权或尝试，不调用 init 或映射 RPC。", contentState];
+                    return AbyssSwapFixResult(NO, @"probe.localProfile.stop", message, details);
+                }
                 return AbyssSwapFixResult(NO, AbyssSwapFixFileStage(details, @"probe.files"), error, details);
+            }
         }
         if (!AbyssSwapFixVerifyPinned(directoryFD, directory, &directoryIdentity, files, details, &error))
             return AbyssSwapFixResult(NO, AbyssSwapFixFileStage(details, @"probe.sha256"), error, details);

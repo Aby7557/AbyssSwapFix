@@ -27,6 +27,14 @@ scripts/ui/AbyssSwapFixHarness.m 已同步真实成功 fixture，并补充非完
 
 本轮不执行本地测试、语法检查或编译；由对应提交的远端 CI 提供构建、验包及 UIKit 结果。模拟器通过不代表真机内核读取、权限、PSViewController 包装或 PreferenceLoader 加载已验证。
 
+## 本地构建档案诊断（1.0.4）
+
+- 服务报告 `probe.details.localBuildProfile` 记录独立 `profileId`、`provenance.status=unknown`、`provenance.category=user_supplied`、`staticReviewed=true`、`runtimeCompatibility=unverified` 和 `mode=nonPTE`。
+- 已绑定新增 IPA `c524572487dd95be167eb84afe70821c5eed07c1eff25f3388f1ebce172100ab`（`iphoneos26.5`、Xcode 2660/17F113）及逐字相同的 basebin `934096fce588cb3143995a5436efae1aafefeabe978f51923e7b86963281b1a6`。这只闭合了内容归档链，不构成官方认证。
+- 四个部署样本分别按完整 SHA256、大小和 arm64/arm64e UUID 识别：libjailbreak `9e3fa506…e070e`/605552、libchoma `4db3ec4f…d41cb`/404960、libroothider `72aa5e4c…40bb2`/544240、libxpf `0f526880…c8b71`/457680。归档散列仅在 `archiveSHA256` 字段出现，不当作部署散列；不做 root ID 或签名区归一化。
+- 内容匹配只表示内容匹配；`provenanceAccepted=false`、`serverRuntimeIdentityVerified=false`、`loadAuthorized=false` 保持独立。四库任一检查失败停止并列出未检查项，不声称全部通过。
+- local profile 在 `probe.localProfile.stop` 停止于加载前，明确 `libraryLoaded=false`、`initializationAttempted=false`，不执行 init、映射 RPC 或内核读取。launchdhook/boomerang 只作为磁盘 candidate；没有无侵入接口证明 PID1 映像时保持 `serverRuntimeIdentity=unverified`。
+
 ## 本地诊断导出（1.0.3）
 
 - 复制/分享不再依赖服务报告存在。导出顶层 `kind=local_diagnostic`、`source=preferences_process`，与服务协议分离；`serviceReport` 为通过当前版本协议校验的磁盘报告或 null。

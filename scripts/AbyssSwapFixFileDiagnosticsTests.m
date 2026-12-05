@@ -21,6 +21,15 @@ static void AbyssSwapFixExpectFailure(NSDictionary *details, NSString *check, in
 int main(void) {
     @autoreleasepool {
         AbyssSwapFixExpect(getuid() == 0, @"夹具需要 sudo，以使用真实 root 所有文件");
+        NSDictionary *matchedDisposition = AbyssSwapFixLocalProfileDisposition(YES);
+        AbyssSwapFixExpect([matchedDisposition[@"profileMatched"] boolValue] && [matchedDisposition[@"contentMatch"] boolValue], @"精确内容匹配必须能单独报告");
+        AbyssSwapFixExpect(![matchedDisposition[@"provenanceAccepted"] boolValue] && ![matchedDisposition[@"provenance"][@"accepted"] boolValue], @"内容匹配不得接受未知来源");
+        AbyssSwapFixExpect([matchedDisposition[@"serverRuntimeIdentity"] isEqual:@"unverified"] && ![matchedDisposition[@"serverRuntimeIdentityVerified"] boolValue], @"内容匹配不得验证服务运行身份");
+        AbyssSwapFixExpect(![matchedDisposition[@"loadAuthorized"] boolValue] && ![matchedDisposition[@"libraryLoaded"] boolValue] &&
+            ![matchedDisposition[@"initializationAuthorized"] boolValue] && ![matchedDisposition[@"initializationAttempted"] boolValue], @"未知来源档案不能授权加载或初始化");
+        NSDictionary *unmatchedDisposition = AbyssSwapFixLocalProfileDisposition(NO);
+        AbyssSwapFixExpect(![unmatchedDisposition[@"profileMatched"] boolValue] && ![unmatchedDisposition[@"contentMatch"] boolValue], @"不匹配档案不能标为命中");
+        AbyssSwapFixExpect([NSJSONSerialization isValidJSONObject:matchedDisposition], @"档案状态必须可导出 JSON");
         struct stat good = {.st_mode = S_IFREG | 0644, .st_uid = 0, .st_nlink = 1, .st_size = 3};
         NSString *error = nil;
         NSMutableDictionary *details = AbyssSwapFixFixtureDetails();
@@ -68,6 +77,15 @@ int main(void) {
         details = AbyssSwapFixFixtureDetails();
         AbyssSwapFixExpect(AbyssSwapFixOpenPinned(dirFD, &file, NULL, details, &error), @"依赖文件无固定大小要求");
         AbyssSwapFixExpect(AbyssSwapFixHash(&file, details, YES, &error), @"正确散列应通过");
+        static const AbyssSwapFixLocalArchiveFile profileFixture = {
+            "fixture", UINT64_C(4), "0000000000000000000000000000000000000000000000000000000000000000",
+            "00000000-0000-0000-0000-000000000000", "00000000-0000-0000-0000-000000000001",
+            UINT64_C(3), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"};
+        NSDictionary *profileEvidence = AbyssSwapFixCollectLocalArchiveFile(dirFD, &profileFixture);
+        AbyssSwapFixExpect([profileEvidence[@"checked"] boolValue] && [profileEvidence[@"deploymentContentMatch"] boolValue], @"精确部署字节候选未匹配");
+        AbyssSwapFixExpect(![profileEvidence[@"archiveByteMatch"] boolValue] &&
+            ![profileEvidence[@"archiveSizeMatch"] boolValue], @"归档散列/尺寸不能冒充部署散列/尺寸");
+        AbyssSwapFixExpect([profileEvidence[@"hashRole"] isEqual:@"deployment_sample_reference_content_only"], @"部署参考用途标签丢失");
         file.hash = "0000000000000000000000000000000000000000000000000000000000000000";
         AbyssSwapFixExpect(!AbyssSwapFixHash(&file, details, YES, &error), @"不同散列必须拒绝");
         AbyssSwapFixExpectFailure(details, @"sha256", 0);
